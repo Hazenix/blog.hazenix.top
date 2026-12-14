@@ -5,8 +5,8 @@
   <meta charset="UTF-8">
   <link rel="icon" href="/src/assets/img/avatar.webp">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Hazenix的后端札记 - 大二成长实录 & 学习笔记，专注后端开发、系统设计与技术分享。">
-  <title>大二成长实录&学习笔记 | 心有所向，何惧山海 | Hazenix的后端札记</title>
+  <meta name="description" content="Hazenix的后端札记 - 大三成长实录 & 学习笔记，专注后端开发、系统设计与技术分享。">
+  <title>大三成长实录&学习笔记 | Hazenix的后端札记</title>
 
   <!-- DNS Prefetch & Preconnect：提前解析外部域名，减少 TCP+TLS 握手延迟 -->
   <link rel="preconnect" href="https://blog-hazenix-top.oss-cn-heyuan.aliyuncs.com" crossorigin>
@@ -37,6 +37,19 @@
     }
     if (document.readyState === 'complete') { loadThirdParty(); }
     else { window.addEventListener('load', loadThirdParty); }
+  </script>
+  <script>
+    // 旅行页有独立入口；从博客内点击时也走该入口。
+    document.addEventListener('click', function (event) {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      var link = event.target.closest('a[href]');
+      if (!link || link.target || link.hasAttribute('download')) return;
+      var url = new URL(link.href);
+      if (url.origin !== location.origin || !/^\/trips(?:\/|$)/.test(url.pathname)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      location.assign(url.href);
+    }, true);
   </script>
 </head>
 

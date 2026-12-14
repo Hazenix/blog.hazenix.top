@@ -6,6 +6,7 @@ import { ElMessage } from 'element-plus'
 const routes = [
   // 首页路由
   { path: '/', name: 'Index', component: () => import('@/views/index.vue'), meta: { title: '首页' } },
+  { path: '/trips/:slug?', name: 'Trips', component: () => import('@/views/Trips.vue'), meta: { title: '旅行' } },
 
   {
     path: '/',
@@ -15,7 +16,7 @@ const routes = [
     //   title: '主页'
     // },
     children: [
-      { path: '/home', name: 'Home', component: () => import('@/views/Home.vue'), meta: { title: '大二成长实录 & 学习笔记 | 心有所向，何惧山海 | Hazenix的后端札记', rawTitle: true } },
+      { path: '/home', name: 'Home', component: () => import('@/views/Home.vue'), meta: { title: '大三成长实录&学习笔记 | Hazenix的后端札记', rawTitle: true } },
       { path: '/articles', name: 'ArticleList', component: () => import('@/views/ArticleList.vue'), meta: { title: '文章列表' } },
       // 支持slug和ID两种方式访问文章
       { path: '/article/:id', name: 'ArticleDetail', component: () => import('@/views/ArticleDetail.vue'), meta: { title: '文章详情' }, props: true },
@@ -116,6 +117,24 @@ const routes = [
         name: 'AdminMoments',
         component: () => import('@/views/admin/MomentManagement.vue'),
         meta: { title: '手记管理' }
+      },
+      {
+        path: 'trips',
+        name: 'AdminTrips',
+        component: () => import('@/views/admin/TripManagement.vue'),
+        meta: { title: '旅行管理' }
+      },
+      {
+        path: 'trips/new',
+        name: 'AdminTripCreate',
+        component: () => import('@/views/admin/TripEdit.vue'),
+        meta: { title: '新建旅行' }
+      },
+      {
+        path: 'trips/:id/edit',
+        name: 'AdminTripEdit',
+        component: () => import('@/views/admin/TripEdit.vue'),
+        meta: { title: '编辑旅行' }
       },
       {
         path: 'updates',

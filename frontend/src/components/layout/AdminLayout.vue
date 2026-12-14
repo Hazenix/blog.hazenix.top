@@ -16,7 +16,7 @@
             :key="item.name"
             :to="item.path"
             class="flex items-center px-4 py-3 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-            :class="{ 'bg-primary text-white': $route.path === item.path }"
+            :class="{ 'admin-link-current': activeMenuItem?.path === item.path }"
           >
             <el-icon class="mr-3">
               <component :is="item.icon" />
@@ -100,7 +100,8 @@ import {
   Menu,
   ArrowDown,
   ChatLineRound,
-  Memo
+  Memo,
+  MapLocation
 } from '@element-plus/icons-vue'
 import avatarFallback from '@/assets/img/avatar.webp'
 
@@ -119,16 +120,20 @@ const menuItems = [
   { name: 'tags', path: '/admin/tags', label: '标签管理', icon: 'PriceTag' },
   { name: 'comments', path: '/admin/comments', label: '评论管理', icon: 'ChatDotRound' },
   { name: 'moments', path: '/admin/moments', label: '手记管理', icon: 'Memo' },
+  { name: 'trips', path: '/admin/trips', label: '旅行管理', icon: MapLocation },
   { name: 'tree-holes', path: '/admin/tree-holes', label: '树洞管理', icon: 'ChatLineRound' },
   { name: 'links', path: '/admin/links', label: '友链管理', icon: 'Link' },
   { name: 'subscriptions', path: '/admin/subscriptions', label: '订阅管理', icon: 'Message' },
   { name: 'notify', path: '/admin/notify', label: '通知配置', icon: 'Bell' },
 ]
 
-// 当前页面标题
+const activeMenuItem = computed(() => menuItems.find(item =>
+  item.path === route.path || (item.name === 'trips' && route.path.startsWith('/admin/trips/'))
+))
+
 const currentPageTitle = computed(() => {
-  const currentItem = menuItems.find(item => item.path === route.path)
-  return currentItem ? currentItem.label : '管理后台'
+  if (activeMenuItem.value?.name === 'trips') return route.meta.title || activeMenuItem.value.label
+  return activeMenuItem.value?.label || '管理后台'
 })
 
 // 切换侧边栏
@@ -172,7 +177,7 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.router-link-active {
+.admin-link-current {
   background-color: var(--el-color-primary);
   color: white;
 }

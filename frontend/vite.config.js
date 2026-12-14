@@ -52,6 +52,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         landing: resolve(__dirname, 'landing.html'),
+        trips: resolve(__dirname, 'trips.html'),
       },
       output: {
         // 不做手动分包：重型依赖已通过 defineAsyncComponent 拆分（MarkdownRenderer, CommentList, TableOfContents）

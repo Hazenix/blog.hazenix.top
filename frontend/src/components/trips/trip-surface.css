@@ -1,0 +1,27 @@
+.trip-surface {
+  --trip-ink: #1b2c33;
+  --trip-muted: #51636b;
+  --trip-blue: #245c91;
+  --trip-paper: #fdfcf9;
+  --trip-soft: #edf2f4;
+  --trip-stroke: #dce2e1;
+  --trip-canvas: #f4f3ee;
+  --trip-control-size: 2.125rem;
+  --trip-control-shadow: 0 2px 8px #182d3521;
+}
+
+.dark .trip-surface {
+  --trip-ink: #ecf4ff;
+  --trip-muted: #a9bfd8;
+  --trip-blue: #9bc8ff;
+  --trip-paper: #152236;
+  --trip-soft: #203551;
+  --trip-stroke: #344b66;
+  --trip-canvas: #1a2b3f;
+}
+
+.trip-surface ::selection { color: var(--trip-ink); background: var(--trip-stroke); }
+.trip-surface :is(button, a, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--trip-blue);
+  outline-offset: 3px;
+}

@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="top.hazenix.mapper.TripMapper">
+    <sql id="publicationState">
+        is_published AS has_published,
+        (draft_payload IS DISTINCT FROM published_payload) AS has_draft_changes
+    </sql>
+
+    <select id="listDrafts" resultType="top.hazenix.vo.TripSummaryVO">
+        SELECT id, slug, version, updated_at, <include refid="publicationState"/>,
+               draft_payload ->> 'title' AS title,
+               draft_payload ->> 'start' AS start,
+               draft_payload ->> 'end' AS "end",
+               draft_payload ->> 'cover' AS cover,
+               (SELECT COALESCE(SUM(jsonb_array_length(day -> 'stops')), 0)
+                FROM jsonb_array_elements(draft_payload -> 'days') AS day) AS stop_count
+        FROM trip
+        ORDER BY updated_at DESC, id DESC
+    </select>
+
+    <select id="findById" resultType="top.hazenix.entity.Trip">
+        SELECT id, slug, version, updated_at, draft_payload::text AS draft_payload,
+               (published_payload IS NOT NULL) AS ever_published,
+               <include refid="publicationState"/>
+        FROM trip WHERE id = #{id}
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyColumn="id" keyProperty="id">
+        INSERT INTO trip (slug, draft_payload)
+        VALUES (#{slug}, CAST(#{draftPayload} AS jsonb))
+    </insert>
+
+    <update id="saveDraft">
+        UPDATE trip
+        SET slug = #{slug}, draft_payload = CAST(#{payload} AS jsonb),
+            version = version + 1, updated_at = CURRENT_TIMESTAMP
+        WHERE id = #{id} AND version = #{version}
+    </update>
+
+    <!-- 只发布已校验的版本，上传或修改草稿不会影响线上快照。 -->
+    <update id="publish">
+        UPDATE trip
+        SET published_payload = draft_payload, is_published = TRUE,
+            version = version + 1, updated_at = CURRENT_TIMESTAMP
+        WHERE id = #{id} AND version = #{version}
+    </update>
+
+    <update id="unpublish">
+        UPDATE trip
+        SET is_published = FALSE, version = version + 1, updated_at = CURRENT_TIMESTAMP
+        WHERE id = #{id} AND version = #{version}
+    </update>
+
+    <select id="listPublished" resultType="top.hazenix.vo.TripSummaryVO">
+        SELECT slug, published_payload ->> 'title' AS title,
+               published_payload ->> 'start' AS start,
+               published_payload ->> 'end' AS "end",
+               published_payload ->> 'cover' AS cover,
+               (SELECT COALESCE(SUM(jsonb_array_length(day -> 'stops')), 0)
+                FROM jsonb_array_elements(published_payload -> 'days') AS day) AS stop_count
+        FROM trip
+        WHERE is_published
+        ORDER BY published_payload ->> 'start' DESC, id DESC
+    </select>
+
+    <select id="findPublishedPayload" resultType="java.lang.String">
+        SELECT published_payload::text
+        FROM trip
+        WHERE slug = #{slug} AND is_published
+    </select>
+</mapper>
