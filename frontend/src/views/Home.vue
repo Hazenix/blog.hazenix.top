@@ -182,13 +182,14 @@ const handleOAuthCallback = async () => {
 onMounted(async () => {
   // 设置首页SEO
   setSEO({
-    title: '首页',
-    description: 'Hazenix的后端札记 - 大二成长实录 & 学习笔记，专注后端开发、系统设计与技术分享。',
+    title: '大三成长实录&学习笔记 | Hazenix的后端札记',
+    rawTitle: true,
+    description: 'Hazenix的后端札记 - 大三成长实录 & 学习笔记，专注后端开发、系统设计与技术分享。',
     type: 'website',
     siteName: 'Hazenix的后端札记',
     structuredData: generateWebsiteStructuredData({
       name: 'Hazenix的后端札记',
-      description: '大二成长实录 & 学习笔记，专注后端开发、系统设计与技术分享。',
+      description: '大三成长实录 & 学习笔记，专注后端开发、系统设计与技术分享。',
       url: window.location.origin,
     }),
   })

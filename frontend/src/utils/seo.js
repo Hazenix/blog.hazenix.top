@@ -245,6 +245,7 @@ export function generateFAQStructuredData(faqs) {
 /**
  * 设置完整的SEO信息
  * @param {object} seoData - SEO数据
+ * @param {boolean} seoData.rawTitle - 直接使用完整标题，不追加站点名称
  */
 export function setSEO(seoData) {
     const {
@@ -256,13 +257,17 @@ export function setSEO(seoData) {
         url,
         type = 'website',
         siteName = 'Hazenix的后端札记',
+        rawTitle = false,
         robots = 'index, follow',
         canonical,
         structuredData
     } = seoData
 
     // 设置基本SEO标签
-    if (title) setPageTitle(title, siteName)
+    if (title) {
+        if (rawTitle) document.title = title
+        else setPageTitle(title, siteName)
+    }
     if (description) setPageDescription(description)
     if (keywords) setPageKeywords(keywords)
     if (author) setPageAuthor(author)

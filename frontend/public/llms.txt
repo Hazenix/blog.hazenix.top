@@ -1,6 +1,6 @@
 # Hazenix的后端札记
 
-> 大二成长实录 & 学习笔记，专注后端开发、系统设计与技术分享。Personal technical blog by Hazenix covering backend engineering, system design, databases, and software craftsmanship.
+> 大三成长实录 & 学习笔记，专注后端开发、系统设计与技术分享。Personal technical blog by Hazenix covering backend engineering, system design, databases, and software craftsmanship.
 
 This blog is built with Vue 3 + Spring Boot + PostgreSQL, deployed on Alibaba Cloud. Articles are written in Chinese, with technical terms in English. The author writes about real engineering experience, debugging stories, and architectural decisions.
 
