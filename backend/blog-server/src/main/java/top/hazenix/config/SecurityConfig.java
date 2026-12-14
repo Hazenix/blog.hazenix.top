@@ -64,6 +64,8 @@ public class SecurityConfig {
                 ).permitAll()
                 // 管理端接口：需要 ADMIN 角色
                 .antMatchers("/admin/**").hasRole("ADMIN")
+                // 头像、友链和文章图片共用上传入口，必须由已登录用户调用。
+                .antMatchers(HttpMethod.POST, "/common/upload").authenticated()
                 // 用户端需要登录的接口（与 JwtTokenUserInterceptor 保持一致）
                 .antMatchers(
                         "/user/user/logout",

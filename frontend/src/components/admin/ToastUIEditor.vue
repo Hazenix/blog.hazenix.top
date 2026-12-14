@@ -137,9 +137,12 @@
             >
               点击上传
             </el-button>
+            <el-button type="text" class="text-blue-600 hover:text-blue-800 ml-2" @click="folderInputRef?.click()">
+              导入含图片的文件夹
+            </el-button>
             <div class="mt-1 text-xs text-gray-500 dark:text-gray-500">
               <el-icon class="mr-1"><InfoFilled /></el-icon>
-              导入时会自动检测并上传文档中的图片到服务器
+              本地图片请与 Markdown 放在同一文件夹内；外部图片请先复制到该文件夹的 assets 目录
             </div>
             <!-- 隐藏的文件输入 -->
             <input
@@ -149,6 +152,7 @@
               style="display: none"
               @change="handleFileImport"
             />
+            <input ref="folderInputRef" type="file" webkitdirectory multiple style="display: none" @change="handleFolderImport" />
           </div>
         </div>
       </div>
@@ -444,7 +448,7 @@ import { getToken } from '@/utils/auth'
 import { adminApi } from '@/api/admin'
 import Editor from '@toast-ui/editor'
 import '@toast-ui/editor/dist/toastui-editor.css'
-import { batchProcessMarkdownImages, extractImageUrls } from '@/utils/markdownImageProcessor'
+import { batchProcessMarkdownImages, extractImageUrls, extractLocalImageUrls, uploadLocalMarkdownImages } from '@/utils/markdownImageProcessor'
 
 // Props
 const props = defineProps({
@@ -460,6 +464,7 @@ const emit = defineEmits(['save', 'cancel'])
 // 响应式数据
 const editorRef = ref()
 const fileInputRef = ref()
+const folderInputRef = ref()
 const editor = ref(null)
 const saving = ref(false)
 const aiSlugLoading = ref(false)
@@ -731,19 +736,20 @@ const handleEditorImageUpload = async (blob, callback) => {
       body: formData
     })
 
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`)
+    }
     const result = await response.json()
 
     if (result.code === '200') {
       callback(result.data, file.name)
       ElMessage.success('图片上传成功')
     } else {
-      callback('', '图片上传失败')
       ElMessage.error(result.msg || result.message || '图片上传失败')
     }
   } catch (error) {
     console.error('图片上传失败:', error)
-    callback('', '图片上传失败')
-    ElMessage.error('网络错误，图片上传失败')
+    ElMessage.error(`图片上传失败：${error.message}`)
   }
 }
 
@@ -813,6 +819,10 @@ const handleFileImport = async (event) => {
   reader.onload = async (e) => {
     try {
       const content = e.target.result
+      if (extractLocalImageUrls(content).length > 0) {
+        ElMessage.warning('文档包含本地图片，请选择“导入含图片的文件夹”；当前编辑内容已保留')
+        return
+      }
       // console.log('文件内容读取成功，长度:', content.length)
       // console.log('文件内容预览:', content.substring(0, 200) + '...')
       
@@ -880,6 +890,34 @@ const handleFileImport = async (event) => {
   
   // 清空文件输入，允许重复选择同一文件
   event.target.value = ''
+}
+
+const handleFolderImport = async (event) => {
+  const files = [...event.target.files]
+  event.target.value = ''
+  const markdownFiles = files.filter(file => /\.(md|markdown|txt)$/i.test(file.name))
+  if (markdownFiles.length !== 1) {
+    ElMessage.warning('请选择只包含一篇 Markdown 文档及其图片的文件夹')
+    return
+  }
+  const markdownFile = markdownFiles[0]
+  if (markdownFile.size > 5 * 1024 * 1024) {
+    ElMessage.error('文件大小不能超过 5MB')
+    return
+  }
+  try {
+    const content = await markdownFile.text()
+    const withRemoteImages = await batchProcessMarkdownImages(content)
+    const processedContent = await uploadLocalMarkdownImages(withRemoteImages, files, markdownFile)
+    if (editor.value) {
+      editor.value.reset()
+      editor.value.setMarkdown(processedContent)
+    }
+    form.content = processedContent
+    ElMessage.success('Markdown 和本地图片导入成功')
+  } catch (error) {
+    ElMessage.error(`导入失败：${error.message}；当前编辑内容已保留`)
+  }
 }
 
 // AI 生成 slug

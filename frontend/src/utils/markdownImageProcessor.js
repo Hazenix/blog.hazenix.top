@@ -6,6 +6,46 @@
 import { adminApi } from '@/api/admin'
 import { ElMessage } from 'element-plus'
 
+// 本地路径只能从用户明确选择的文件中读取，浏览器不能访问 Markdown 中的磁盘绝对路径。
+export function extractLocalImageUrls(markdownContent) {
+    if (!markdownContent) return []
+    const images = []
+    const markdownImageRegex = /!\[([^\]]*)\]\(([^)]+)\)/g
+    const htmlImageRegex = /<img[^>]+src\s*=\s*["']([^"']+)["'][^>]*>/gi
+    for (const [regex, type] of [[markdownImageRegex, 'markdown'], [htmlImageRegex, 'html']]) {
+        for (const match of markdownContent.matchAll(regex)) {
+            const url = (type === 'markdown' ? match[2] : match[1]).trim()
+            if (url && !/^(?:https?:)?\/\//i.test(url) && !/^(?:data|blob):/i.test(url)) {
+                images.push({ url, type, fullMatch: match[0] })
+            }
+        }
+    }
+    return images
+}
+
+export async function uploadLocalMarkdownImages(markdownContent, files, markdownFile) {
+    const images = extractLocalImageUrls(markdownContent)
+    if (!images.length) return markdownContent
+    const root = markdownFile.webkitRelativePath.split('/')[0]
+    const markdownDirectory = markdownFile.webkitRelativePath.slice(root.length + 1).replace(/[^/]+$/, '')
+    const selectedFiles = [...files].filter(file => file.type.startsWith('image/'))
+    const replacements = []
+    for (const image of images) {
+        const normalized = image.url.replace(/\\/g, '/').replace(/^\.\//, '')
+        const expectedPath = `${markdownDirectory}${normalized}`
+        const matches = selectedFiles.filter(file => {
+            const relativePath = file.webkitRelativePath.slice(root.length + 1)
+            return relativePath === expectedPath || (normalized.startsWith('/') && file.name === normalized.split('/').pop())
+        })
+        if (matches.length !== 1) {
+            throw new Error(`图片 ${image.url} ${matches.length ? '匹配到多个文件' : '未包含在所选文件夹中'}`)
+        }
+        const serverUrl = await uploadImageToServer(matches[0], image.url)
+        replacements.push({ oldUrl: image.url, newUrl: serverUrl, type: image.type, fullMatch: image.fullMatch })
+    }
+    return replaceImageUrls(markdownContent, replacements)
+}
+
 /**
  * 从Markdown内容中提取所有图片链接
  * @param {string} markdownContent - Markdown内容
