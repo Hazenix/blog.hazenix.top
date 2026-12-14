@@ -124,4 +124,5 @@ build/
 # 如果用了 Docker，可以加：
 docker-compose.yml
 Dockerfile
+!distribution-service/Dockerfile
 backend/blog-server/src/main/resources/application-prod.yml

@@ -1,0 +1,56 @@
+# 跨平台文章分发服务
+
+博客后台在文章管理页发起任务；Spring Boot 保存文章快照和各平台状态，本服务负责平台登录、图片上传和保存草稿。支持 CSDN、知乎、掘金、阿里云开发者社区、微信公众号。日常操作不依赖博主浏览器中的 Wechatsync 插件。
+
+## 准备
+
+- Node.js >= 20.19、npm、pnpm、Git，以及 Playwright Chromium 运行环境。
+- PostgreSQL 执行 [`../docs/sql/article_distribution.sql`](../docs/sql/article_distribution.sql)。该脚本只新增分发表与配置表。生产库的业务表位于 `db_hazeblog` schema；执行迁移时将 `search_path` 设为 `db_hazeblog,public`，确保新表与现有业务表位于同一 schema。
+- 在本目录执行：
+
+```bash
+npm ci
+npm run setup:upstream
+npx playwright install chromium
+```
+
+`setup:upstream` 检出固定版本的 Wechatsync Core 到本目录被 Git 忽略的 `.upstream`，并安装平台适配器所需依赖。源码遵循其 GPLv3 许可证；部署和再分发时应核对许可证义务。
+
+## 启动
+
+为 Node 服务设置 `DISTRIBUTION_INTERNAL_TOKEN`（随机字符串）和 `DISTRIBUTION_SESSION_KEY`（32 字节密钥的 Base64），可参考 [`.env.example`](.env.example)。密钥与会话文件不得提交到 Git。直接运行时默认只监听 `127.0.0.1:9091`。Docker Compose 内可设置 `DISTRIBUTION_HOST=0.0.0.0`，但不要将该服务端口发布到公网。
+
+```bash
+npm start
+```
+
+Spring Boot 需要设置相同的 `BLOG_DISTRIBUTION_INTERNAL_TOKEN`，以及按需设置 `BLOG_DISTRIBUTION_SERVICE_URL`。完成数据库迁移且 Node 服务可用后，设置 `BLOG_DISTRIBUTION_ENABLED=true`，再启动后端。默认关闭任务轮询，避免未迁移环境持续报错。
+
+后台打开「文章管理」中的已发布文章，点击「同步」，分别登录平台账号。登录会话经 AES-GCM 加密存于本服务的 `.sessions`；`.jobs` 记录可能已经创建的远端 ID，用于超时后避免重复建稿。这两个目录需要随服务保留，并仅授予服务进程读取权限。密钥更换会使现有会话无法解密，需要重新登录。日常保存草稿只用 HTTP 会话，不启动 Chromium。
+
+### 小内存服务器的首次授权
+
+服务器设置 `DISTRIBUTION_BROWSER_LOGIN_ENABLED=false` 后，后台不再启动服务端浏览器。博主在自己的电脑上执行 `npm run login:local -- csdn`（其他平台把 `csdn` 换成 `zhihu`、`juejin`、`aliyun` 或 `weixin`），在弹出的 Chrome 中登录，然后回到终端按 Enter。工具确认已登录后，生成权限为 `0600` 的临时会话文件，并打印路径。
+
+将该文件通过 SSH 上传到服务器，仅用于一次导入；下面以 CSDN 为例，`<临时会话文件>`、`<SSH端口>`、`<用户>` 和 `<主机>` 用实际值替换：
+
+```bash
+scp -P <SSH端口> -p <临时会话文件> <用户>@<主机>:/root/distribution-state/csdn-import.json
+```
+
+在服务器执行：
+
+```bash
+docker exec -i blog-distribution node src/import-session.mjs csdn < /root/distribution-state/csdn-import.json
+rm /root/distribution-state/csdn-import.json
+```
+
+导入完成后删除本机临时会话文件。后台点击「刷新授权状态」即可选中该平台。每个平台初次授权或登录过期时操作一次；后续文章分发不依赖本机或浏览器插件。
+
+## 当前边界
+
+- 五个平台当前只保存草稿；后台只显示「草稿」，不把请求成功当作公开发布。公开发布仍需到对应平台完成。
+- 再次点击同步会尝试更新已记录的远端草稿；平台接口和登录流程可能变化，需用博主的真实账号逐平台验证首次创建、更新、图片、封面和最终稿件。未经验证时不要把此服务作为无人值守的公开发布流程。
+- CSDN、掘金和微信公众号尝试上传封面；知乎与阿里云的封面目前显示「该平台暂未自动设置」。封面失败会单独提示，正文可继续保存草稿。
+- 历史上通过浏览器插件发布的稿件不做迁移或自动关联。首次使用新功能会创建新草稿。
+- 服务启动后可用 `GET /health` 检查进程；所有接口都需携带 `X-Distribution-Token`。

@@ -20,6 +20,46 @@ export const adminApi = {
   },
 
   // ========== 文章管理 ==========
+  getDistributionConfig() {
+    return request.get(`${ADMIN_BASE_URL}/distribution/config`)
+  },
+
+  saveDistributionConfig(config) {
+    return request.put(`${ADMIN_BASE_URL}/distribution/config`, config)
+  },
+
+  getDistributionAccounts() {
+    return request.get(`${ADMIN_BASE_URL}/distribution/accounts`)
+  },
+
+  startDistributionLogin(platform) {
+    return request.post(`${ADMIN_BASE_URL}/distribution/accounts/${platform}/start`)
+  },
+
+  getDistributionScreenshot(platform) {
+    return request.get(`${ADMIN_BASE_URL}/distribution/accounts/${platform}/screenshot`)
+  },
+
+  sendDistributionLoginInput(platform, input) {
+    return request.post(`${ADMIN_BASE_URL}/distribution/accounts/${platform}/input`, input)
+  },
+
+  completeDistributionLogin(platform) {
+    return request.post(`${ADMIN_BASE_URL}/distribution/accounts/${platform}/complete`)
+  },
+
+  cancelDistributionLogin(platform) {
+    return request.post(`${ADMIN_BASE_URL}/distribution/accounts/${platform}/cancel`)
+  },
+
+  getArticleDistributions(id) {
+    return request.get(`${ADMIN_BASE_URL}/distribution/articles/${id}`)
+  },
+
+  distributeArticle(id, platforms) {
+    return request.post(`${ADMIN_BASE_URL}/distribution/articles/${id}`, { platforms })
+  },
+
   // 获取文章列表
   getArticles(params = {}) {
     return request.get(`${ADMIN_BASE_URL}/articles`, { params })

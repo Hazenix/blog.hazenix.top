@@ -1,0 +1,8 @@
+node_modules
+.upstream
+.sessions
+.jobs
+.env
+.git
+tests
+README.md

@@ -139,14 +139,17 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="235" fixed="right">
+        <el-table-column label="操作" width="320" fixed="right">
           <template #default="{ row }">
-            <div class="flex space-x-2 " >
+            <div class="flex flex-wrap gap-1" >
               <el-button @click="handleView(row)" size="small" type="primary" plain>
                 查看
               </el-button>
               <el-button @click="handleEdit(row)" size="small">
                 编辑
+              </el-button>
+              <el-button v-if="row.status === 0" @click="distributionArticle = row" size="small" type="primary" plain>
+                同步
               </el-button>
               <el-button @click="toggleStatus(row)" size="small"
                          :type="row.status === 0 ? 'warning' : 'success'">
@@ -194,6 +197,8 @@
         />
       </div>
     </el-dialog>
+
+    <DistributionDialog v-model="distributionVisible" :article="distributionArticle" />
   </div>
 </template>
 
@@ -204,6 +209,7 @@ import { ElMessage } from 'element-plus'
 import { Plus, Search, Refresh } from '@element-plus/icons-vue'
 import { adminApi } from '@/api/admin'
 import ToastUIEditor from '@/components/admin/ToastUIEditor.vue'
+import DistributionDialog from '@/components/admin/DistributionDialog.vue'
 import { useArticleAdminActions } from '@/composables/useArticleAdminActions'
 
 
@@ -237,6 +243,11 @@ const pagination = reactive({
 const dialogVisible = ref(false)
 const currentArticle = ref(null)
 const dialogTitle = computed(() => currentArticle.value ? '编辑文章' : '新建文章')
+const distributionArticle = ref(null)
+const distributionVisible = computed({
+  get: () => distributionArticle.value !== null,
+  set: (visible) => { if (!visible) distributionArticle.value = null }
+})
 
 // 格式化日期
 const formatDate = (dateString) => {

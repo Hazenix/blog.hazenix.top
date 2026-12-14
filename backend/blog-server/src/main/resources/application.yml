@@ -37,6 +37,10 @@ logging:
 
 
 blog:
+  distribution:
+    enabled: ${BLOG_DISTRIBUTION_ENABLED:false}
+    service-url: ${BLOG_DISTRIBUTION_SERVICE_URL:http://127.0.0.1:9091}
+    internal-token: ${BLOG_DISTRIBUTION_INTERNAL_TOKEN:}
   baidu:
     tgeo-coding-url: ${blog.baidu.tgeo-coding-url}
     shop-lng: ${blog.baidu.shop-lng}

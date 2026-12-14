@@ -1,0 +1,5 @@
+.upstream/
+.sessions/
+.jobs/
+node_modules/
+.env
