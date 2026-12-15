@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium, request as playwrightRequest } from 'playwright'
 import { createRuntime } from './runtime.mjs'
 import { prepareArticle } from './content.mjs'
+import { draftFailure } from './draft-result.mjs'
 import { configurePlatformRequests } from './platform-request.mjs'
 import { keepExternalLinkText } from './wechat-links.mjs'
 import { createFormulaRenderer } from './formula.mjs'
@@ -207,31 +208,28 @@ async function publish(platform, payload) {
     submitted = true
     const result = await adapter.publish(article, { draftOnly: true })
     if (!result.success || !result.postId) {
-      const createdId = await readJournal(payload.articleId, platform)
-      return {
-        state: createdId ? 'pending' : 'failed', remoteId: createdId, coverStatus,
-        message: safeMessage(result.error || '平台未返回稿件 ID'),
-      }
+      const createdId = remoteId || await readJournal(payload.articleId, platform)
+      return draftFailure(safeMessage(result.error || '平台未返回稿件 ID'), createdId, coverStatus)
     }
     await saveJournal(payload.articleId, platform, String(result.postId))
     await saveSession(platform, await context.storageState())
+    const notices = [remoteId ? '草稿已更新' : '草稿已创建']
+    if (coverStatus === 'failed') notices.push('封面未成功')
+    if (platform === 'weixin') {
+      if (keepExternalLinkText(article.html) !== article.html) notices.push('站外链接已转为不可点击的文本')
+      notices.push('请在公众号后台查看')
+    }
     return {
       state: 'draft',
       remoteId: String(result.postId),
       // 公众号上游编辑链接包含 token 参数，不能落库或返回管理页面。
       remoteUrl: platform === 'weixin' ? 'https://mp.weixin.qq.com/' : result.postUrl || '',
       coverStatus,
-      message: coverStatus === 'failed' ? '草稿已创建，封面未成功'
-        : platform === 'weixin' ? '草稿已创建，请在公众号后台查看' : '草稿已创建',
+      message: notices.join('，'),
     }
   } catch (error) {
-    const createdId = await readJournal(payload.articleId, platform)
-    return {
-      state: createdId || submitted ? 'pending' : 'failed',
-      remoteId: createdId,
-      coverStatus,
-      message: safeMessage(error.message),
-    }
+    const createdId = payload.remoteId || await readJournal(payload.articleId, platform)
+    return draftFailure(safeMessage(error.message), createdId, coverStatus, submitted)
   } finally {
     await context.dispose()
   }

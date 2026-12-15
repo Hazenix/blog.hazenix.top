@@ -146,6 +146,10 @@ async function renderPage(browser, { path, file }, builtIndex) {
     page.on('request', request => {
       ;(async () => {
         const url = new URL(request.url())
+        // 构建页面并非真实访问，避免浏览量、访客统计等写请求进入生产环境。
+        if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) {
+          return request.respond({ status: 204 })
+        }
         if (url.origin !== BASE_ORIGIN) return request.continue()
         if (request.isNavigationRequest() && request.resourceType() === 'document') {
           return request.respond({ status: 200, contentType: 'text/html; charset=utf-8', body: builtIndex })

@@ -128,22 +128,22 @@ export async function prepareArticle(article, adapter, platform, renderFormula) 
 
   let coverStatus = article.cover ? 'unsupported' : 'none'
   let coverUrl
-  if (article.cover && platform === 'csdn') {
+  if (article.cover && ['csdn', 'juejin', 'weixin'].includes(platform)) {
     try {
       const cover = await fetchPublicImage(article.cover, article.source?.url)
-      coverUrl = await adapter.uploadImage(cover, `cover.${cover.type.split('/')[1]}`)
-      coverStatus = 'uploaded'
-    } catch {
-      coverStatus = 'failed'
-    }
-  }
-  if (article.cover && ['juejin', 'weixin'].includes(platform)) {
-    try {
-      const cover = await fetchPublicImage(article.cover, article.source?.url)
-      const dataUri = `data:${cover.type};base64,${Buffer.from(await cover.arrayBuffer()).toString('base64')}`
-      const uploadedCover = await adapter.uploadImageByUrl(dataUri)
-      const originalUpload = adapter.uploadImageByUrl.bind(adapter)
-      adapter.uploadImageByUrl = source => source === article.cover ? Promise.resolve(uploadedCover) : originalUpload(source)
+      // 掘金的 URL 上传失败时会原样返回 data URI。二进制接口带上传请求头且会抛出失败。
+      const uploadedCover = platform === 'weixin'
+        ? await adapter.uploadImageByUrl(`data:${cover.type};base64,${Buffer.from(await cover.arrayBuffer()).toString('base64')}`)
+        : { url: await adapter.uploadImage(cover, `cover.${cover.type.split('/')[1]}`) }
+      if (!/^https?:\/\//i.test(uploadedCover?.url) || (platform === 'weixin' && !uploadedCover.attrs?.fileid)) {
+        throw new Error('平台未返回可绑定的封面')
+      }
+      if (platform === 'csdn') {
+        coverUrl = uploadedCover.url
+      } else {
+        const originalUpload = adapter.uploadImageByUrl.bind(adapter)
+        adapter.uploadImageByUrl = source => source === article.cover ? Promise.resolve(uploadedCover) : originalUpload(source)
+      }
       coverStatus = 'uploaded'
     } catch {
       // 封面失败不改变正文分发结果；禁止适配器再次上传并掩盖失败状态。

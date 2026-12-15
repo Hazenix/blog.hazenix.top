@@ -2,15 +2,17 @@
   <el-dialog v-model="visible" :title="`分发文章：${article?.title || ''}`" width="min(900px, 96vw)" destroy-on-close>
     <el-alert v-if="serviceError" type="error" :title="serviceError" :closable="false" class="mb-4" />
 
-    <div class="space-y-5">
-      <section>
+    <el-skeleton v-if="loading" :rows="8" animated />
+    <el-button v-else-if="serviceError" @click="load">重新加载</el-button>
+    <div v-else class="space-y-5">
+      <section v-if="!readOnly">
         <h3 class="font-medium mb-2">目标平台</h3>
         <el-alert v-if="localLogin" type="info" :closable="false" class="mb-3"
           title="当前服务器不支持在线登录。请先用本机登录工具授权平台账号，完成后点击“刷新授权状态”。" />
-        <el-button v-if="localLogin" size="small" class="mb-2" @click="load">刷新授权状态</el-button>
+        <el-button v-if="localLogin" size="small" class="mb-2" :loading="refreshing" :disabled="submitting" @click="refreshAccounts">刷新授权状态</el-button>
         <div v-for="platform in platforms" :key="platform.id" class="flex items-center justify-between gap-3 py-2 border-b border-gray-200 dark:border-gray-700">
           <div class="flex items-center gap-3">
-            <el-checkbox v-model="selected[platform.id]" :disabled="!accounts[platform.id]?.connected">
+            <el-checkbox v-model="selected[platform.id]" :disabled="submitting || refreshing || !accounts[platform.id]?.connected">
               {{ platform.name }}
             </el-checkbox>
             <el-tag :type="accounts[platform.id]?.connected ? 'success' : 'info'" size="small">
@@ -23,23 +25,24 @@
         </div>
       </section>
 
-      <section>
+      <section v-if="!readOnly">
         <div class="flex items-center justify-between mb-2">
           <h3 class="font-medium">引流文案</h3>
-          <el-button size="small" :loading="savingConfig" @click="saveConfig">保存分发设置</el-button>
+          <el-button size="small" :loading="savingConfig" :disabled="submitting" @click="saveConfig()">保存分发设置</el-button>
         </div>
-        <el-input v-model="config.introTemplate" type="textarea" :rows="2" maxlength="2000" show-word-limit />
-        <p class="text-xs text-gray-500 mt-1">支持 {articleUrl} 和 {title}。微信公众号不添加此文案。</p>
+        <el-input :disabled="submitting || savingConfig" v-model="config.introTemplate" type="textarea" :rows="2" maxlength="2000" show-word-limit />
+        <p class="text-xs text-gray-500 mt-1">支持 {articleUrl} 和 {title}。微信公众号不添加此文案。设置保存后对所有文章生效。</p>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4">
-          <el-input v-model="ruleForm.csdnCategory" placeholder="CSDN 分类（空则用博客分类）" />
-          <el-input v-model="ruleForm.juejinCategoryId" placeholder="掘金分类 ID" />
-          <el-input v-model="ruleForm.juejinTagIds" placeholder="掘金标签 ID，逗号分隔" />
+          <el-input :disabled="submitting || savingConfig" v-model="ruleForm.csdnCategory" placeholder="CSDN 分类（空则用博客分类）" />
+          <el-input :disabled="submitting || savingConfig" v-model="ruleForm.juejinCategoryId" placeholder="掘金分类 ID" />
+          <el-input :disabled="submitting || savingConfig" v-model="ruleForm.juejinTagIds" placeholder="掘金标签 ID，逗号分隔" />
         </div>
         <p class="text-xs text-gray-500 mt-1">分类和标签只需配置一次；CSDN 标签默认使用博客文章标签。当前五个平台会先保存草稿，之后可到平台完成公开发布。</p>
       </section>
 
       <section>
         <h3 class="font-medium mb-2">各平台结果</h3>
+        <el-alert v-if="pollError" type="warning" title="获取分发结果失败，正在自动重试" :closable="false" />
         <el-empty v-if="!records.length" description="尚未分发" :image-size="70" />
         <div v-for="record in records" :key="record.platform" class="py-2 border-b border-gray-200 dark:border-gray-700">
           <div class="flex items-center justify-between gap-3">
@@ -47,9 +50,12 @@
             <el-tag :type="statusType(record.state)" size="small">{{ statusText(record.state) }}</el-tag>
           </div>
           <p v-if="record.message" class="text-sm text-gray-600 dark:text-gray-300 mt-1">{{ record.message }}</p>
-          <p v-if="record.coverStatus === 'failed' || record.coverStatus === 'unsupported'" class="text-xs text-amber-700 mt-1">
-            封面：{{ record.coverStatus === 'failed' ? '封面未成功' : '该平台暂未自动设置' }}
-          </p>
+          <p v-if="record.coverStatus === 'uploaded'" class="text-xs text-green-700 mt-1">封面已上传</p>
+          <p v-else-if="record.coverStatus === 'unsupported'" class="text-xs text-amber-700 mt-1">该平台暂未自动设置封面</p>
+          <p v-else-if="record.coverStatus === 'failed' && !record.message?.includes('封面未成功')" class="text-xs text-amber-700 mt-1">封面未成功</p>
+          <el-button v-if="!readOnly && (['failed', 'pending', 'needs_auth'].includes(record.state) || record.coverStatus === 'failed')"
+            link type="primary" class="mr-3" :disabled="!ready || !accounts[record.platform]?.connected"
+            @click="distribute(record.platform)">仅重试{{ platformName(record.platform) }}</el-button>
           <a v-if="record.remoteUrl" :href="record.remoteUrl" target="_blank" rel="noopener noreferrer" class="text-sm text-blue-600 hover:underline">查看平台稿件</a>
         </div>
       </section>
@@ -57,8 +63,8 @@
 
     <template #footer>
       <el-button @click="visible = false">关闭</el-button>
-      <el-button type="primary" :loading="submitting" :disabled="!selectedIds.length || !!serviceError" @click="distribute">
-        {{ records.length ? '更新所选平台' : '一键分发' }}
+      <el-button v-if="!readOnly" type="primary" :loading="submitting" :disabled="!canSubmit" @click="distribute()">
+        {{ submitLabel }}
       </el-button>
     </template>
   </el-dialog>
@@ -90,6 +96,7 @@ import { adminApi } from '@/api/admin'
 const props = defineProps({ modelValue: Boolean, article: Object })
 const emit = defineEmits(['update:modelValue'])
 const visible = computed({ get: () => props.modelValue, set: value => emit('update:modelValue', value) })
+const readOnly = computed(() => props.article?.status !== undefined && props.article.status !== 0)
 const platforms = [
   { id: 'csdn', name: 'CSDN' },
   { id: 'zhihu', name: '知乎' },
@@ -114,6 +121,26 @@ const loginImage = ref('')
 const loginUrl = ref('')
 const loginText = ref('')
 const checkingLogin = ref(false)
+const loading = ref(false)
+const refreshing = ref(false)
+const pollError = ref(false)
+const savedSettings = ref('')
+const settingsSnapshot = () => JSON.stringify([config.introTemplate, { ...ruleForm }])
+const dirty = computed(() => !!savedSettings.value && savedSettings.value !== settingsSnapshot())
+const inProgress = record => ['queued', 'running'].includes(record.state)
+const busy = computed(() => records.value.some(inProgress))
+const selectedRecords = computed(() => records.value.filter(record => selected[record.platform]))
+const updating = computed(() => selectedRecords.value.some(record => record.remoteId))
+const ready = computed(() => !readOnly.value && !loading.value && !serviceError.value &&
+  !busy.value && !refreshing.value && !savingConfig.value && !submitting.value)
+const canSubmit = computed(() => ready.value && selectedIds.value.length > 0)
+const submitLabel = computed(() => {
+  if (busy.value) return '分发中'
+  if (dirty.value) return updating.value ? '保存设置并更新' : '保存设置并分发'
+  return updating.value ? '更新所选平台' : '一键分发'
+})
+// 关闭或切换文章时，让上一次弹窗的请求失效，尤其是延迟返回的草稿记录。
+let generation = 0
 let recordTimer
 let screenshotTimer
 
@@ -121,42 +148,98 @@ const platformName = id => platforms.find(platform => platform.id === id)?.name 
 const statusText = state => ({ queued: '排队中', running: '处理中', published: '已公开', review: '待审核', draft: '草稿', pending: '待处理', needs_auth: '待授权', failed: '失败' })[state] || state
 const statusType = state => ({ published: 'success', review: 'warning', draft: 'info', pending: 'warning', needs_auth: 'warning', failed: 'danger' })[state] || 'info'
 
-async function loadRecords() {
-  if (!props.article?.id) return
-  const response = await adminApi.getArticleDistributions(props.article.id)
-  records.value = response.data || []
+function schedulePoll(version) {
+  clearTimeout(recordTimer)
+  if (!busy.value) return
+  recordTimer = setTimeout(async () => {
+    try {
+      const response = await adminApi.getArticleDistributions(props.article.id)
+      if (version !== generation) return
+      records.value = response.data || []
+      pollError.value = false
+    } catch {
+      if (version !== generation) return
+      pollError.value = true
+    }
+    schedulePoll(version)
+  }, 3000)
+}
+
+function setAccounts(next, initial = false) {
+  for (const { id } of platforms) {
+    if (initial || !next[id]?.connected || !accounts.value[id]?.connected) selected[id] = !!next[id]?.connected
+  }
+  accounts.value = next
+}
+
+async function refreshAccounts() {
+  const version = generation
+  refreshing.value = true
+  try {
+    const response = await adminApi.getDistributionAccounts()
+    if (version === generation) setAccounts(response.data || {})
+  } catch {
+    if (version === generation) ElMessage.error('刷新授权状态失败')
+  } finally {
+    if (version === generation) refreshing.value = false
+  }
 }
 
 async function load() {
+  const version = ++generation
+  clearTimeout(recordTimer)
+  loading.value = true
+  refreshing.value = savingConfig.value = submitting.value = pollError.value = false
   serviceError.value = ''
+  savedSettings.value = ''
+  records.value = []
+  setAccounts({}, true)
   try {
-    const [configResponse, accountResponse] = await Promise.all([
-      adminApi.getDistributionConfig(), adminApi.getDistributionAccounts()
+    if (readOnly.value) {
+      const response = await adminApi.getArticleDistributions(props.article.id)
+      if (version !== generation) return
+      records.value = response.data || []
+      schedulePoll(version)
+      return
+    }
+    const [configResponse, accountResponse, recordResponse] = await Promise.all([
+      adminApi.getDistributionConfig(), adminApi.getDistributionAccounts(),
+      adminApi.getArticleDistributions(props.article.id)
     ])
+    if (version !== generation) return
     Object.assign(config, configResponse.data)
     existingRules = JSON.parse(config.platformRules || '{}')
     ruleForm.csdnCategory = existingRules.csdn?.category || ''
     ruleForm.juejinCategoryId = existingRules.juejin?.categoryId || ''
     ruleForm.juejinTagIds = (existingRules.juejin?.tagIds || []).join(', ')
-    accounts.value = accountResponse.data || {}
-    for (const platform of platforms) selected[platform.id] = !!accounts.value[platform.id]?.connected
-    await loadRecords()
+    savedSettings.value = settingsSnapshot()
+    setAccounts(accountResponse.data || {}, true)
+    records.value = recordResponse.data || []
+    schedulePoll(version)
   } catch {
-    serviceError.value = '跨平台发布服务不可用，请检查服务和数据库配置'
+    if (version === generation) serviceError.value = '无法加载分发设置、授权状态或文章记录'
+  } finally {
+    if (version === generation) loading.value = false
   }
 }
 
-watch(() => props.modelValue, open => {
-  clearInterval(recordTimer)
-  if (open) {
-    load()
-    recordTimer = setInterval(() => loadRecords().catch(() => {}), 3000)
-  } else {
-    stopScreenshotPolling()
-  }
-})
+function stop() {
+  generation++
+  clearTimeout(recordTimer)
+  stopScreenshotPolling()
+}
 
-async function saveConfig() {
+watch(() => props.modelValue && props.article?.id, id => {
+  if (id) load()
+  else stop()
+}, { immediate: true })
+
+async function saveConfig(silent = false) {
+  if (!config.introTemplate.trim()) {
+    ElMessage.warning('引流文案不能为空')
+    return false
+  }
+  const version = generation
   savingConfig.value = true
   try {
     config.platformRules = JSON.stringify({
@@ -165,34 +248,55 @@ async function saveConfig() {
       juejin: {
         ...existingRules.juejin,
         categoryId: ruleForm.juejinCategoryId.trim(),
-        tagIds: ruleForm.juejinTagIds.split(',').map(value => value.trim()).filter(Boolean),
+        tagIds: ruleForm.juejinTagIds.split(/[,，]/).map(value => value.trim()).filter(Boolean),
       },
     })
-    await adminApi.saveDistributionConfig(config)
+    await adminApi.saveDistributionConfig({ ...config })
+    if (version !== generation) return false
+    savedSettings.value = settingsSnapshot()
     existingRules = JSON.parse(config.platformRules)
-    ElMessage.success('分发设置已保存')
+    if (!silent) ElMessage.success('分发设置已保存')
+    return true
   } catch {
-    ElMessage.error('分发设置保存失败')
+    if (version === generation) ElMessage.error('分发设置保存失败')
+    return false
   } finally {
-    savingConfig.value = false
+    if (version === generation) savingConfig.value = false
   }
 }
 
-async function distribute() {
-  if (records.value.some(record => selected[record.platform] && record.remoteId)) {
-    try {
-      await ElMessageBox.confirm('再次同步会覆盖所选平台稿件的标题和正文，包括平台上的手工修改。', '确认更新', { type: 'warning' })
-    } catch { return }
+async function distribute(retryPlatform) {
+  if (!ready.value || (retryPlatform ? !accounts.value[retryPlatform]?.connected : !canSubmit.value)) return
+  const version = generation
+  const articleId = props.article.id
+  const ids = retryPlatform ? [retryPlatform] : selectedIds.value
+  const targets = records.value.filter(record => ids.includes(record.platform))
+  const warnings = []
+  if (retryPlatform && dirty.value) warnings.push('将保存修改后的全局设置，并仅重试' + platformName(retryPlatform) + '。')
+  if (targets.some(record => record.remoteId)) warnings.push('再次同步会覆盖已有稿件的标题和正文，包括平台上的手工修改。')
+  if (targets.some(record => record.state === 'pending' && !record.remoteId)) {
+    warnings.push('上次分发结果未确认，请先在平台核对，以免重复建稿。')
   }
   submitting.value = true
   try {
-    const response = await adminApi.distributeArticle(props.article.id, selectedIds.value)
+    if (warnings.length) {
+      try {
+        await ElMessageBox.confirm(warnings.join(''), '确认同步', { type: 'warning', confirmButtonText: '继续同步', cancelButtonText: '取消' })
+      } catch { return }
+    }
+    if (version !== generation || (dirty.value && !await saveConfig(true))) return
+    const response = await adminApi.distributeArticle(articleId, ids)
+    if (version !== generation) return
     records.value = response.data || []
+    schedulePoll(version)
     ElMessage.success('已加入分发队列，正在保存平台草稿')
   } catch {
-    ElMessage.error('提交分发任务失败')
+    if (version === generation) {
+      // 提交超时时服务端可能已接收任务，重新读记录后再允许操作。
+      serviceError.value = '提交结果未确认，请重新加载并核对平台记录'
+    }
   } finally {
-    submitting.value = false
+    if (version === generation) submitting.value = false
   }
 }
 
@@ -273,5 +377,5 @@ async function completeLogin() {
   }
 }
 
-onBeforeUnmount(() => { clearInterval(recordTimer); stopScreenshotPolling() })
+onBeforeUnmount(stop)
 </script>

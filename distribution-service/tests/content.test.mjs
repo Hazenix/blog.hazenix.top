@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { prepareArticle } from '../src/content.mjs'
+import { draftFailure } from '../src/draft-result.mjs'
 import { matchesHeaderRule } from '../src/runtime.mjs'
 
 const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII='
@@ -31,10 +32,46 @@ test('Markdown 中的 HTML 图片也先上传', async () => {
 })
 
 test('封面失败单独记录，正文仍可创建草稿', async () => {
-  const adapter = { async uploadImageByUrl() { throw new Error('upload failed') } }
+  const adapter = { async uploadImage() { throw new Error('upload failed') } }
   const result = await prepareArticle({ markdown: '正文', cover: pixel }, adapter, 'juejin')
   assert.equal(result.coverStatus, 'failed')
   assert.equal(result.article.cover, undefined)
+})
+
+test('掘金封面使用二进制上传，保存时复用结果，拒绝原样返回的 data URI', async () => {
+  for (const url of ['https://example.com/cover.png', pixel]) {
+    const adapter = {
+      async uploadImage() { return url },
+      async uploadImageByUrl() { throw new Error('不应重复上传封面') },
+    }
+    const result = await prepareArticle({ markdown: '正文', cover: pixel }, adapter, 'juejin')
+    if (url === pixel) {
+      assert.equal(result.coverStatus, 'failed')
+      assert.equal(result.article.cover, undefined)
+    } else {
+      assert.equal(result.coverStatus, 'uploaded')
+      assert.equal((await adapter.uploadImageByUrl(result.article.cover)).url, url)
+    }
+  }
+})
+
+test('公众号只有 CDN 地址没有 fileid 时封面未成功，平台拒绝无封面稿件时待处理', async () => {
+  const adapter = { async uploadImageByUrl() { return { url: 'https://mmbiz.qpic.cn/cover.png' } } }
+  const result = await prepareArticle({ markdown: '正文', cover: pixel }, adapter, 'weixin')
+  assert.equal(result.coverStatus, 'failed')
+  assert.equal(result.article.markdown, '正文')
+  const failure = draftFailure('请上传封面', undefined, result.coverStatus)
+  assert.equal(failure.state, 'pending')
+  assert.match(failure.message, /未创建稿件/)
+  assert.doesNotMatch(draftFailure('封面必填', '123', 'failed').message, /未创建稿件/)
+})
+
+test('验证码与超时分开处理，保留现有稿件编号', () => {
+  const challenge = draftFailure('请输入验证码', '456', 'uploaded')
+  assert.equal(challenge.state, 'needs_auth')
+  assert.equal(challenge.remoteId, '456')
+  assert.equal(draftFailure('Timeout 60000ms exceeded', undefined, 'none').state, 'pending')
+  assert.equal(draftFailure('标题过长', undefined, 'none').state, 'failed')
 })
 
 test('公众号公式转为平台图片，不留下原始 LaTeX', async () => {

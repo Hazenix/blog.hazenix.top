@@ -148,8 +148,8 @@
               <el-button @click="handleEdit(row)" size="small">
                 编辑
               </el-button>
-              <el-button v-if="row.status === 0" @click="distributionArticle = row" size="small" type="primary" plain>
-                同步
+              <el-button @click="distributionArticle = row" size="small" type="primary" plain>
+                {{ row.status === 0 ? '同步' : '分发记录' }}
               </el-button>
               <el-button @click="toggleStatus(row)" size="small"
                          :type="row.status === 0 ? 'warning' : 'success'">
@@ -198,7 +198,7 @@
       </div>
     </el-dialog>
 
-    <DistributionDialog v-model="distributionVisible" :article="distributionArticle" />
+    <DistributionDialog :key="distributionArticle?.id" v-model="distributionVisible" :article="distributionArticle" />
   </div>
 </template>
 
