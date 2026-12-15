@@ -104,6 +104,7 @@ const goToArticleList = () => {
 // 处理OAuth回调 - 统一处理，通过 source 参数或 sessionStorage 区分来源
 const handleOAuthCallback = async () => {
   const code = route.query.code
+  const state = route.query.state
   // 优先使用 URL 参数中的 source，如果没有则从 sessionStorage 读取
   // Google 登录的 redirect_uri 不能包含查询参数，所以需要从 sessionStorage 读取
   let source = route.query.source || sessionStorage.getItem('oauth_source') || null
@@ -125,19 +126,19 @@ const handleOAuthCallback = async () => {
     // 根据 source 参数决定调用哪个登录方法
     if (source === 'github') {
       // console.log('处理 GitHub OAuth 回调')
-      await userStore.githubLogin(code)
+      await userStore.githubLogin(code, state)
       ElMessage.success('GitHub登录成功')
       // 清除 sessionStorage
       sessionStorage.removeItem('oauth_source')
     } else if (source === 'google') {
       // console.log('处理 Google OAuth 回调')
-      await userStore.googleLogin(code)
+      await userStore.googleLogin(code, state)
       ElMessage.success('Google登录成功')
       // 清除 sessionStorage
       sessionStorage.removeItem('oauth_source')
     } else if (source === 'wechat') {
       // console.log('处理微信 OAuth 回调')
-      await userStore.wechatLogin(code)
+      await userStore.wechatLogin(code, state)
       ElMessage.success('微信登录成功')
       // 清除 sessionStorage
       sessionStorage.removeItem('oauth_source')
@@ -145,7 +146,7 @@ const handleOAuthCallback = async () => {
       // 如果没有 source 参数，尝试通过 code 的特征判断
       // 但为了安全，建议明确指定 source
       // console.warn('未指定 OAuth 来源，默认尝试 GitHub')
-      await userStore.githubLogin(code)
+      await userStore.githubLogin(code, state)
       ElMessage.success('登录成功')
       // 清除 sessionStorage
       sessionStorage.removeItem('oauth_source')
@@ -161,17 +162,26 @@ const handleOAuthCallback = async () => {
     // 清除URL中的回调参数
     const cleanQuery = { ...route.query }
     delete cleanQuery.code
+    delete cleanQuery.state
     delete cleanQuery.source
-    router.replace({ path: '/home', query: cleanQuery })
+    delete cleanQuery.iss
+    const requestedPath = sessionStorage.getItem('oauth_redirect')
+    sessionStorage.removeItem('oauth_redirect')
+    const destination = requestedPath?.startsWith('/') && !requestedPath.startsWith('//') && !requestedPath.includes('\\')
+      ? requestedPath : '/home'
+    router.replace(destination === '/home' ? { path: '/home', query: cleanQuery } : destination)
   } catch (error) {
-    ElMessage.error('第三方登录失败: ' + (error.message || '未知错误'))
+    ElMessage.error('第三方登录失败: ' + (error.response?.data?.msg || error.response?.data?.message || error.message || '未知错误'))
     // console.error('OAuth callback error:', error)
     // 清除 sessionStorage
     sessionStorage.removeItem('oauth_source')
     // 即使登录失败，也清除URL中的回调参数
     const cleanQuery = { ...route.query }
     delete cleanQuery.code
+    delete cleanQuery.state
     delete cleanQuery.source
+    delete cleanQuery.iss
+    sessionStorage.removeItem('oauth_redirect')
     router.replace({ path: '/home', query: cleanQuery })
   } finally {
     // 清除处理标记

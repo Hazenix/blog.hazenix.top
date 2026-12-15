@@ -9,8 +9,8 @@
  *
  * 流程：
  *   1. 从 API 获取所有 slugs / categories / tags
- *   2. Puppeteer 渲染每个页面，等待 networkidle0
- *   3. 移除 <script> 标签（爬虫不需要 Vue 引导）
+ *   2. Puppeteer 在生产域名下加载本次构建的 HTML 和资源，API 仍读取线上数据
+ *   3. 移除非 module 脚本，保留 Vue 引导供浏览器继续使用
  *   4. 保存到 dist/prerender/，目录结构对应 URL 路径
  */
 
@@ -37,8 +37,9 @@ function findChrome() {
   return null
 }
 
-import { writeFile, mkdir } from 'node:fs/promises'
-import { join, dirname } from 'node:path'
+import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { existsSync, statSync } from 'node:fs'
+import { join, dirname, extname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -47,6 +48,13 @@ const PRERENDER_DIR = join(DIST_DIR, 'prerender')
 
 const BASE_URL = process.argv[2] || process.env.PRERENDER_BASE_URL || 'https://blog.hazenix.top'
 const API_BASE = BASE_URL + '/api'
+const BASE_ORIGIN = new URL(BASE_URL).origin
+const MIME_TYPES = {
+  '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon',
+  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
+}
 
 // ========== 页面列表 ==========
 
@@ -130,12 +138,36 @@ function cleanHTML(html) {
 
 // ========== 渲染 ==========
 
-async function renderPage(browser, { path, file }) {
+async function renderPage(browser, { path, file }, builtIndex) {
   const page = await browser.newPage()
+  const missingAssets = []
   try {
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      ;(async () => {
+        const url = new URL(request.url())
+        if (url.origin !== BASE_ORIGIN) return request.continue()
+        if (request.isNavigationRequest() && request.resourceType() === 'document') {
+          return request.respond({ status: 200, contentType: 'text/html; charset=utf-8', body: builtIndex })
+        }
+        if (url.pathname.startsWith('/api/')) return request.continue()
+        const assetPath = resolve(DIST_DIR, '.' + url.pathname)
+        if (assetPath.startsWith(DIST_DIR + sep) && existsSync(assetPath) && statSync(assetPath).isFile()) {
+          return request.respond({ status: 200, contentType: MIME_TYPES[extname(assetPath)] || 'application/octet-stream', body: await readFile(assetPath) })
+        }
+        // 后端内容可能引用旧版本的图片路径；页面自身会用占位图处理 404。
+        // JS/CSS 缺失才会导致预渲染使用错误版本，必须让构建失败。
+        if (url.pathname.startsWith('/assets/') && request.resourceType() !== 'image') {
+          missingAssets.push(url.pathname)
+          return request.respond({ status: 404, body: 'Built asset missing' })
+        }
+        return request.continue()
+      })().catch(() => request.abort().catch(() => {}))
+    })
     const url = BASE_URL + path
     await page.goto(url, { waitUntil: 'networkidle0', timeout: 30000 })
     await page.waitForSelector('#app', { timeout: 5000 }).catch(() => {})
+    if (missingAssets.length) throw new Error(`构建资源缺失：${missingAssets[0]}`)
 
     let html = await page.content()
     html = cleanHTML(html)
@@ -174,6 +206,7 @@ async function main() {
     console.log(`  使用系统 Chrome: ${chromePath}`)
   }
   const browser = await puppeteer.launch(launchOpts)
+  const builtIndex = await readFile(join(DIST_DIR, 'index.html'))
 
   let done = 0
   let failed = 0
@@ -183,7 +216,7 @@ async function main() {
   const CONCURRENCY = 4
   for (let i = 0; i < pages.length; i += CONCURRENCY) {
     const batch = pages.slice(i, i + CONCURRENCY)
-    const results = await Promise.all(batch.map(p => renderPage(browser, p)))
+    const results = await Promise.all(batch.map(p => renderPage(browser, p, builtIndex)))
 
     for (const r of results) {
       if (r.ok) {
@@ -200,46 +233,7 @@ async function main() {
 
   console.log(`\n\n预渲染完成: ${done} 成功, ${failed} 失败`)
 
-  // 关键修复：BASE_URL 指向生产站点时，抓回的 HTML 引用的是 *旧* 构建的资源 hash。
-  // 部署后旧 hash 文件已被 --delete 清除 → 全站 JS/CSS 404 → 无法 hydration。
-  // 用本地 dist/index.html 的标签覆盖所有 prerender HTML 里的资源引用。
-  await rewriteAssetRefs()
-
   if (failed > 0) process.exitCode = 1
-}
-
-async function rewriteAssetRefs() {
-  const { readFile } = await import('node:fs/promises')
-  const { readdirSync, statSync } = await import('node:fs')
-  const indexPath = join(DIST_DIR, 'index.html')
-  const realHtml = await readFile(indexPath, 'utf8')
-  const scriptTag = (realHtml.match(/<script[^>]+src="\/assets\/[^"]+\.js"[^>]*><\/script>/) || [])[0]
-  const cssTag = (realHtml.match(/<link[^>]+rel="stylesheet"[^>]+href="\/assets\/[^"]+\.css"[^>]*>/) || [])[0]
-  if (!scriptTag || !cssTag) {
-    console.warn('  [rewrite] 未能从 dist/index.html 提取 script/css 标签，跳过')
-    return
-  }
-  const files = []
-  ;(function walk(d) {
-    for (const name of readdirSync(d)) {
-      const p = join(d, name)
-      if (statSync(p).isDirectory()) walk(p)
-      else if (name.endsWith('.html')) files.push(p)
-    }
-  })(PRERENDER_DIR)
-  let patched = 0
-  for (const f of files) {
-    let html = await readFile(f, 'utf8')
-    const before = html
-    html = html
-      .replace(/<script[^>]+src="\/assets\/[^"]+\.js"[^>]*><\/script>/g, scriptTag)
-      .replace(/<link[^>]+rel="stylesheet"[^>]+href="\/assets\/[^"]+\.css"[^>]*>/g, cssTag)
-    if (html !== before) {
-      await writeFile(f, html)
-      patched++
-    }
-  }
-  console.log(`  [rewrite] 已用本地 dist 资源引用重写 ${patched}/${files.length} 个预渲染页面`)
 }
 
 main()

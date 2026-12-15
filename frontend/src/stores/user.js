@@ -82,8 +82,8 @@ export const useUserStore = defineStore('user', {
             }
         },
 
-        async googleLogin(code) {
-            const res = await googleAuthCallback(code)
+        async googleLogin(code, state) {
+            const res = await googleAuthCallback(code, state)
             if (isSuccess(res)) {
                 this.token = res.data.token
                 setToken(res.data.token)
@@ -106,8 +106,8 @@ export const useUserStore = defineStore('user', {
             }
         },
 
-        async githubLogin(code) {
-            const res = await githubAuthCallback(code)
+        async githubLogin(code, state) {
+            const res = await githubAuthCallback(code, state)
             if (isSuccess(res)) {
                 // 根据接口文档，响应数据格式为：
                 // { code: 200, msg: "success", data: { id, userName, avatar, email, token } }
@@ -122,8 +122,8 @@ export const useUserStore = defineStore('user', {
             }
         },
 
-        async wechatLogin(code) {
-            const res = await wechatAuthCallback(code)
+        async wechatLogin(code, state) {
+            const res = await wechatAuthCallback(code, state)
             if (isSuccess(res)) {
                 this.token = res.data.token
                 setToken(res.data.token)

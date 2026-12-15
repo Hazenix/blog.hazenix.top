@@ -40,11 +40,11 @@ export function getGoogleAuthUrl() {
     })
 }
 
-export function googleAuthCallback(code) {
+export function googleAuthCallback(code, state) {
     return request({
         url: '/user/user/google/callback',
         method: 'get',
-        params: { code }
+        params: { code, state }
     })
 }
 
@@ -56,11 +56,11 @@ export function getGithubAuthUrl() {
     })
 }
 
-export function githubAuthCallback(code) {
+export function githubAuthCallback(code, state) {
     return request({
         url: '/user/user/github/callback',
         method: 'get',
-        params: { code }
+        params: { code, state }
     })
 }
 
@@ -72,11 +72,11 @@ export function getWechatAuthUrl() {
     })
 }
 
-export function wechatAuthCallback(code) {
+export function wechatAuthCallback(code, state) {
     return request({
         url: '/user/user/wechat/callback',
         method: 'get',
-        params: { code }
+        params: { code, state }
     })
 }
 

@@ -411,8 +411,16 @@ async function handleGitHubLogin() {
   githubLoading.value = true
   try {
     sessionStorage.setItem('oauth_source', 'github')
-    const res = await fetch(`${API_BASE}/user/user/github/url`)
+    const requestedPath = new URLSearchParams(window.location.search).get('redirect')
+    if (requestedPath?.startsWith('/') && !requestedPath.startsWith('//') && !requestedPath.includes('\\')) {
+      sessionStorage.setItem('oauth_redirect', requestedPath)
+    } else {
+      sessionStorage.removeItem('oauth_redirect')
+    }
+    const res = await fetch(`${API_BASE}/user/user/github/url`, { credentials: 'same-origin' })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const data = await res.json()
+    if (!data.data && !data.url) throw new Error(data.msg || '授权链接未返回')
     let authUrl = data.data || data.url
     try {
       const url = new URL(authUrl)
@@ -433,6 +441,7 @@ async function handleGitHubLogin() {
     showToast('获取 GitHub 授权链接失败：' + (err.message || '未知错误'), 'error')
     githubLoading.value = false
     sessionStorage.removeItem('oauth_source')
+    sessionStorage.removeItem('oauth_redirect')
   }
 }
 

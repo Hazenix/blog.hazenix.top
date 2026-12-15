@@ -18,6 +18,7 @@ import top.hazenix.entity.User;
 import top.hazenix.properties.JwtProperties;
 import top.hazenix.query.ArticleListQuery;
 import top.hazenix.result.Result;
+import top.hazenix.security.OAuthStateService;
 import top.hazenix.service.ArticleService;
 import top.hazenix.service.UserService;
 import top.hazenix.utils.JwtUtil;
@@ -27,6 +28,7 @@ import top.hazenix.vo.UserStatisticsVO;
 import top.hazenix.vo.UserVO;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.text.ParseException;
@@ -43,6 +45,8 @@ public class UserController {
     private final ArticleService articleService;
 
     private final UserService userService;
+
+    private final OAuthStateService oauthStateService;
 
 
     /**
@@ -66,7 +70,6 @@ public class UserController {
      */
     @PostMapping("/login")
     public Result<UserLoginVO> login(@Valid @RequestBody UserLoginDTO userLoginDTO){
-        log.info("用户登录:{}",userLoginDTO);
         UserLoginVO userLoginVO = userService.login(userLoginDTO);
         return Result.success(userLoginVO);
     }
@@ -78,7 +81,6 @@ public class UserController {
      */
     @PostMapping("/register")
     public Result<UserLoginVO> register(@Valid @RequestBody UserLoginDTO userLoginDTO){
-        log.info("用户注册:{}",userLoginDTO);
         UserLoginVO userLoginVO = userService.register(userLoginDTO);
         return Result.success(userLoginVO);
     }
@@ -97,7 +99,6 @@ public class UserController {
      */
     @PostMapping("/google/idtoken-login")
     public Result<UserLoginVO> googleIdTokenLogin(@Valid @RequestBody UserLoginDTO userLoginDTO) throws ParseException {
-        log.info("id token登录:{}",userLoginDTO);
         UserLoginVO userLoginVO = userService.idTokenLogin(userLoginDTO);
         return Result.success(userLoginVO);
     }
@@ -110,8 +111,9 @@ public class UserController {
      * @throws IOException
      */
     @GetMapping("/google/url")
-    public Result getUrl() throws GeneralSecurityException, IOException {
-        return Result.success(userService.getGoogleAuthorizingUrl());
+    public Result getUrl(HttpServletResponse response) throws GeneralSecurityException, IOException {
+        String url = userService.getGoogleAuthorizingUrl();
+        return Result.success(oauthStateService.withState(url, oauthStateService.issue("google", response)));
     }
 
     /**
@@ -120,8 +122,9 @@ public class UserController {
      * @return
      */
     @GetMapping("/github/url")
-    public Result getGithubUrl(){
-        return Result.success(userService.getGithubAuthorizingUrl());
+    public Result getGithubUrl(HttpServletResponse response){
+        String url = userService.getGithubAuthorizingUrl();
+        return Result.success(oauthStateService.withState(url, oauthStateService.issue("github", response)));
     }
 
     /**
@@ -130,7 +133,9 @@ public class UserController {
      * @return
      */
     @GetMapping("/google/callback")
-    public Result handleGoogleCallback(@RequestParam String code) throws GeneralSecurityException, IOException {
+    public Result handleGoogleCallback(@RequestParam String code, @RequestParam(value = "state", required = false) String state,
+                                       HttpServletRequest request, HttpServletResponse response) throws GeneralSecurityException, IOException {
+        oauthStateService.verify("google", state, request, response);
         UserLoginVO userLoginVO = userService.authorizingWithCode(code);
         return Result.success(userLoginVO);
     }
@@ -142,8 +147,9 @@ public class UserController {
      * @throws JsonProcessingException
      */
     @GetMapping("/github/callback")
-    public Result handleGithubCallback(@RequestParam String code) throws JsonProcessingException {
-        log.info("github第三方登录：{}",code);
+    public Result handleGithubCallback(@RequestParam String code, @RequestParam(value = "state", required = false) String state,
+                                       HttpServletRequest request, HttpServletResponse response) throws JsonProcessingException {
+        oauthStateService.verify("github", state, request, response);
         UserLoginVO userLoginVO = userService.authorizingWithGithubCode(code);
         return Result.success(userLoginVO);
     }
@@ -153,8 +159,9 @@ public class UserController {
      * @return
      */
     @GetMapping("/wechat/url")
-    public Result getWechatUrl(){
-        return Result.success(userService.getWechatAuthorizingUrl());
+    public Result getWechatUrl(HttpServletResponse response){
+        String url = userService.getWechatAuthorizingUrl();
+        return Result.success(oauthStateService.withState(url, oauthStateService.issue("wechat", response)));
     }
 
     /**
@@ -164,8 +171,9 @@ public class UserController {
      * @throws JsonProcessingException
      */
     @GetMapping("/wechat/callback")
-    public Result handleWechatCallback(@RequestParam String code) throws JsonProcessingException {
-        log.info("微信第三方登录：{}",code);
+    public Result handleWechatCallback(@RequestParam String code, @RequestParam(value = "state", required = false) String state,
+                                       HttpServletRequest request, HttpServletResponse response) throws JsonProcessingException {
+        oauthStateService.verify("wechat", state, request, response);
         UserLoginVO userLoginVO = userService.authorizingWithWechatCode(code);
         return Result.success(userLoginVO);
     }
