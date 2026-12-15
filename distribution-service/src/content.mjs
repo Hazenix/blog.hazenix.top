@@ -1,5 +1,6 @@
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
+import { parseHTML } from 'linkedom'
 import { marked } from 'marked'
 import { unified } from 'unified'
 import remarkParse from 'remark-parse'
@@ -82,34 +83,90 @@ async function uploadBodyImage(adapter, source, baseUrl) {
   throw new Error('目标平台不支持上传正文图片')
 }
 
-/** 先逐张转存正文图片；任何失败都阻止直接提交残缺文章。 */
+function articleLink(href, baseUrl) {
+  if (!baseUrl || !href || href.startsWith('#') || /^[a-z][\w+.-]*:/i.test(href)) return href
+  try {
+    const url = new URL(href, baseUrl)
+    return ['http:', 'https:'].includes(url.protocol) ? url.href : href
+  } catch {
+    return href
+  }
+}
+
+/** 转存真实图片节点，保留代码示例。站内链接在其他平台上必须指回原站。 */
 export async function prepareArticle(article, adapter, platform, renderFormula) {
   const markdown = article.markdown.replace(/\[spacer\]/gi, '')
-  const processor = unified().use(remarkParse).use(remarkGfm).use(remarkStringify)
-  if (platform === 'weixin') processor.use(remarkMath)
+  const processor = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkStringify)
   const tree = processor.parse(markdown)
-  const imageNodes = []
-  visit(tree, 'image', node => imageNodes.push(node))
+  const baseUrl = article.source?.url
+  const definitions = new Map()
+  const linkReferences = new Set()
+  const images = []
   const htmlNodes = []
-  visit(tree, 'html', node => htmlNodes.push(node))
   const formulaNodes = []
-  if (platform === 'weixin') visit(tree, node => {
-    if (node.type === 'math' || node.type === 'inlineMath') formulaNodes.push(node)
+  let changed = false
+  visit(tree, node => {
+    if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node)
+    if (node.type === 'linkReference') linkReferences.add(node.identifier)
+    if (node.type === 'image' || node.type === 'imageReference') images.push(node)
+    if (node.type === 'html') htmlNodes.push(node)
+    if (platform === 'weixin' && (node.type === 'math' || node.type === 'inlineMath')) formulaNodes.push(node)
+    if (node.type === 'link' || node.type === 'definition') {
+      const url = articleLink(node.url, baseUrl)
+      if (url !== node.url) {
+        node.url = url
+        changed = true
+      }
+    }
   })
   const uploaded = new Map()
   async function uploadOnce(source) {
-    if (!uploaded.has(source)) uploaded.set(source, await uploadBodyImage(adapter, source, article.source?.url))
-    return uploaded.get(source)
+    const absolute = articleLink(source, baseUrl)
+    if (!uploaded.has(absolute)) {
+      const url = await uploadBodyImage(adapter, absolute, baseUrl)
+      if (!/^https?:\/\//i.test(url)) throw new Error('平台未返回有效的正文图片地址')
+      uploaded.set(absolute, url)
+    }
+    return uploaded.get(absolute)
   }
-  for (const node of imageNodes) {
+  const imageDefinitions = new Set()
+  for (const node of images) {
+    if (node.type === 'imageReference') {
+      const definition = definitions.get(node.identifier)
+      if (!definition) continue
+      imageDefinitions.add(node.identifier)
+      Object.assign(node, { type: 'image', url: definition.url, title: definition.title })
+    }
     node.url = await uploadOnce(node.url)
   }
+  // 图片引用展开后，普通链接共用的定义仍须保留。
+  visit(tree, node => {
+    if (node.children) node.children = node.children.filter(child =>
+      child.type !== 'definition' || !imageDefinitions.has(child.identifier) || linkReferences.has(child.identifier))
+  })
   for (const node of htmlNodes) {
-    const pattern = /(<img\b[^>]*\bsrc\s*=\s*)(["'])(.*?)\2/gi
-    const matches = [...node.value.matchAll(pattern)]
-    for (const match of matches) {
-      const uploadedUrl = await uploadOnce(match[3])
-      node.value = node.value.replace(match[0], `${match[1]}${match[2]}${uploadedUrl}${match[2]}`)
+    if (!/<(?:img|a)\s/i.test(node.value)) continue
+    const { document } = parseHTML(node.value)
+    for (const img of document.querySelectorAll('img')) {
+      const source = img.getAttribute('src') || img.getAttribute('data-src')
+      if (!source) throw new Error('正文图片缺少地址')
+      img.setAttribute('src', await uploadOnce(source))
+      for (const attribute of ['data-src', 'srcset', 'sizes']) img.removeAttribute(attribute)
+    }
+    for (const link of document.querySelectorAll('a[href]')) {
+      link.setAttribute('href', articleLink(link.getAttribute('href'), baseUrl))
+    }
+    // 行内 HTML 的起止标签在 Markdown 语法树中是两个节点。
+    const html = document.toString()
+    node.value = /^<a\s[^>]*>$/i.test(node.value) ? html.replace(/<\/a>$/i, '') : html
+    changed = true
+  }
+  if (platform === 'aliyun' && typeof adapter.uploadArticleImage === 'function') {
+    // 上游会再下载、上传一次。只允许复用本篇已经转存成功的图片。
+    const hosted = new Set(uploaded.values())
+    adapter.uploadArticleImage = async src => {
+      if (!hosted.has(src)) throw new Error('阿里云正文图片尚未转存')
+      return src
     }
   }
   for (const node of formulaNodes) {
@@ -119,7 +176,7 @@ export async function prepareArticle(article, adapter, platform, renderFormula) 
     node.type = 'html'
     node.value = `<img src="${result.url}" alt="公式">`
   }
-  const preparedMarkdown = imageNodes.length || uploaded.size || formulaNodes.length ? processor.stringify(tree) : markdown
+  const preparedMarkdown = changed || uploaded.size || formulaNodes.length ? processor.stringify(tree) : markdown
   const preparedArticle = {
     ...article,
     markdown: preparedMarkdown,

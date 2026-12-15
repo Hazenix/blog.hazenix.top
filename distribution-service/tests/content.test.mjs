@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { prepareArticle } from '../src/content.mjs'
 import { draftFailure } from '../src/draft-result.mjs'
+import { keepExternalLinkText } from '../src/wechat-links.mjs'
 import { matchesHeaderRule } from '../src/runtime.mjs'
 
 const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII='
@@ -29,6 +30,41 @@ test('Markdown 中的 HTML 图片也先上传', async () => {
   const result = await prepareArticle({ markdown: `<img src="${pixel}" alt="图">` }, adapter, 'csdn')
   assert.equal(count, 1)
   assert.match(result.article.markdown, /https:\/\/example.com\/image.png/)
+})
+
+test('引用图片、行内图片和 HTML 懒加载图片复用同一次上传，代码和链接保留', async () => {
+  let uploads = 0
+  const hosted = 'https://example.org/hosted.png'
+  const adapter = {
+    async uploadImage() { uploads++; return hosted },
+    async uploadArticleImage() { throw new Error('阿里云不应重复上传') },
+  }
+  const markdown = [
+    '![图一][ref]', '![图二](' + pixel + ')', '[ref]: ' + pixel,
+    '<img data-src="' + pixel + '" srcset="old.png 2x">',
+    '<a href="/home">博客</a>', '[前文](./98)', '[目录](#目录)',
+    '```md\n![示例][ref]\n```', '末尾',
+  ].join('\n\n')
+  const { article } = await prepareArticle({ markdown, source: { url: 'https://example.com/article/99' } }, adapter, 'aliyun')
+  assert.equal(uploads, 1)
+  assert.equal((article.html.match(/hosted\.png/g) || []).length, 3)
+  assert.doesNotMatch(article.markdown, /data:image|old\.png/)
+  assert.ok(article.html.includes('<a href="https://example.com/home">博客</a>'))
+  assert.ok(article.html.includes('href="https://example.com/article/98"'))
+  assert.ok(article.html.includes('href="#目录"') || article.html.includes('href="#%E7%9B%AE%E5%BD%95"'))
+  assert.ok(article.markdown.includes('![示例][ref]'))
+  assert.ok(article.markdown.trimEnd().endsWith('末尾'))
+  assert.equal(await adapter.uploadArticleImage(hosted), hosted)
+  await assert.rejects(adapter.uploadArticleImage('https://example.org/unprocessed.png'), /尚未转存/)
+})
+
+test('公众号保留相对链接的完整目标，图片与普通链接共用的定义仍然有效', async () => {
+  const adapter = { async uploadImage() { return 'https://example.org/converted.png' } }
+  const markdown = '![图][a]\n\n[原图][a]\n\n[a]: ' + pixel + '\n\n[前文][post]\n\n[post]: /article/42'
+  const { article } = await prepareArticle({ markdown, source: { url: 'https://example.org/article/43' } }, adapter, 'weixin')
+  assert.ok(article.html.includes('converted.png'))
+  assert.ok(article.html.includes('<a href="' + pixel + '">原图</a>'))
+  assert.ok(keepExternalLinkText(article.html).includes('前文（https://example.org/article/42）'))
 })
 
 test('封面失败单独记录，正文仍可创建草稿', async () => {
