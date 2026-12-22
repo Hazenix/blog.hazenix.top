@@ -19,6 +19,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 @Service
 @Slf4j
@@ -68,6 +69,20 @@ public class DistributionService {
 
     /** 以本次点击时的文章内容生成快照；每个平台的任务独立入队。 */
     public List<DistributionRecord> queue(Long articleId, List<String> selectedPlatforms) {
+        var snapshots = snapshots(articleId, selectedPlatforms);
+        snapshots.forEach((platform, snapshot) -> distributionMapper.queue(articleId, platform, serialize(snapshot)));
+        return list(articleId);
+    }
+
+    private String serialize(Map<String, Object> snapshot) {
+        try {
+            return objectMapper.writeValueAsString(snapshot);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("无法生成分发稿", e);
+        }
+    }
+
+    private Map<String, Map<String, Object>> snapshots(Long articleId, List<String> selectedPlatforms) {
         if (!distributionEnabled) {
             throw new IllegalStateException("跨平台分发尚未启用，请先完成数据库和发布服务配置");
         }
@@ -102,6 +117,7 @@ public class DistributionService {
             throw new IllegalStateException("平台规则无法读取", e);
         }
 
+        var snapshots = new LinkedHashMap<String, Map<String, Object>>();
         for (String platform : platforms) {
             String markdown = originalMarkdown;
             if (!"weixin".equals(platform)) {
@@ -118,16 +134,59 @@ public class DistributionService {
             payload.put("tags", tags == null ? List.of() : tags);
             payload.put("category", category == null ? "" : category.getName());
             payload.put("source", source);
-            try {
-                Map<String, Object> snapshot = new LinkedHashMap<>();
-                snapshot.put("article", payload);
-                snapshot.put("settings", platformRules.path(platform));
-                distributionMapper.queue(articleId, platform, objectMapper.writeValueAsString(snapshot));
-            } catch (JsonProcessingException e) {
-                throw new IllegalStateException("无法生成分发稿", e);
-            }
+            Map<String, Object> snapshot = new LinkedHashMap<>();
+            snapshot.put("article", payload);
+            snapshot.put("settings", platformRules.path(platform));
+            snapshots.put(platform, snapshot);
         }
-        return list(articleId);
+        return snapshots;
+    }
+
+    public record ChromeDraft(UUID taskId, String platform, String title, String markdown, String sourceUrl, String remoteId) {}
+
+    public ChromeDraft beginChrome(Long articleId, String platform) {
+        checkChromePlatform(platform);
+        var snapshot = snapshots(articleId, List.of(platform)).get(platform);
+        var taskId = UUID.randomUUID();
+        snapshot.put("chromeTask", taskId.toString());
+        var row = distributionMapper.beginChrome(articleId, platform, serialize(snapshot));
+        if (row == null) throw new IllegalArgumentException("该平台正在同步，请等待本次操作结束");
+        var article = objectMapper.valueToTree(snapshot.get("article"));
+        return new ChromeDraft(taskId, platform, article.get("title").asText(), article.get("markdown").asText(),
+                article.at("/source/url").asText(), row.getRemoteId());
+    }
+
+    public void finishChrome(Long articleId, String platform, UUID taskId, String state, String remoteId) {
+        checkChromePlatform(platform);
+        if (taskId == null || state == null || (remoteId != null && !remoteId.matches("[1-9][0-9]{0,29}"))
+                || ("draft".equals(state) && remoteId == null)) throw new IllegalArgumentException("无效的草稿回执");
+        String message = switch (state) {
+            case "draft" -> "已用本机 Chrome 保存草稿，请在平台检查排版和正文图片";
+            case "needs_auth" -> "本机 Chrome 未进入编辑器，请检查当前浏览器账号";
+            case "pending" -> "本机 Chrome 未确认保存结果，请先核对平台草稿箱";
+            case "failed" -> "本机助手未能填写草稿，请检查辅助功能权限及编辑器";
+            default -> throw new IllegalArgumentException("不支持的草稿状态");
+        };
+        var result = new DistributionRecord();
+        result.setArticleId(articleId);
+        result.setPlatform(platform);
+        result.setState(state);
+        result.setMessage(message);
+        result.setRemoteId(remoteId);
+        if (remoteId != null) {
+            result.setRemoteUrl("zhihu".equals(platform)
+                    ? "https://zhuanlan.zhihu.com/p/" + remoteId + "/edit"
+                    : "https://developer.aliyun.com/article/new?edit=" + remoteId);
+        }
+        if (distributionMapper.finishChrome(result, taskId.toString()) != 1) {
+            throw new IllegalArgumentException("本次任务已结束或草稿编号不匹配，请核对平台记录");
+        }
+    }
+
+    private static void checkChromePlatform(String platform) {
+        if (!"zhihu".equals(platform) && !"aliyun".equals(platform)) {
+            throw new IllegalArgumentException("该平台不支持本机 Chrome 分发");
+        }
     }
 
     public JsonNode accounts() { return distributionClient.get("/accounts"); }
@@ -167,6 +226,7 @@ public class DistributionService {
         // 新表和 Node 服务部署完成后再开启轮询，避免旧环境持续报表不存在。
         if (!distributionEnabled) return;
         distributionMapper.recoverStale();
+        distributionMapper.expireChrome();
         DistributionRecord record = distributionMapper.claimNext();
         if (record == null) return;
         try {

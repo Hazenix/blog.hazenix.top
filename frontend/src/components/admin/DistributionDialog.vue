@@ -7,8 +7,7 @@
     <div v-else class="space-y-5">
       <section v-if="!readOnly">
         <h3 class="font-medium mb-2">目标平台</h3>
-        <el-alert v-if="localLogin" type="info" :closable="false" class="mb-3"
-          title="分发使用服务器保存的会话。刷新会重新向平台验证，不会发布文章。首次授权或会话失效时，请用本机登录工具连接账号。" />
+        <el-alert v-if="localLogin || chrome === 'ready'" type="info" :closable="false" class="mb-3" :title="chromeHint" />
         <el-button v-if="localLogin" size="small" class="mb-2" :loading="refreshing" :disabled="submitting" @click="refreshAccounts">刷新授权状态</el-button>
         <div v-for="platform in platforms" :key="platform.id" class="flex items-center justify-between gap-3 py-2 border-b border-gray-200 dark:border-gray-700">
           <div class="flex items-center gap-3">
@@ -93,6 +92,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api/admin'
+import { accountsWithChrome, helperStatus, writeDraft } from '@/utils/chromeDrafts'
 
 const props = defineProps({ modelValue: Boolean, article: Object })
 const emit = defineEmits(['update:modelValue'])
@@ -106,6 +106,12 @@ const platforms = [
   { id: 'weixin', name: '微信公众号' },
 ]
 const accounts = ref({})
+const chrome = ref('offline')
+const chromeHint = computed(() => ({
+  ready: '知乎和阿里云用本机 Chrome 当前账号保存草稿。助手会打开编辑器并覆盖剪贴板。同步期间请保持后台页面打开，暂时不要切换窗口或复制内容。',
+  permission: '本机助手尚无辅助功能权限。请在 macOS 系统设置中允许 Hazenix Drafts 后刷新。其余平台照常使用服务器会话。',
+  offline: '正在使用服务器会话。要复用知乎、阿里云的登录态，请在 Mac 上打开 Hazenix Drafts，再刷新授权状态。',
+})[chrome.value])
 const localLogin = computed(() => platforms.some(platform => accounts.value[platform.id]?.loginMode === 'local'))
 const records = ref([])
 const selected = reactive(Object.fromEntries(platforms.map(platform => [platform.id, false])))
@@ -128,7 +134,7 @@ const pollError = ref(false)
 const savedSettings = ref('')
 const settingsSnapshot = () => JSON.stringify([config.introTemplate, { ...ruleForm }])
 const dirty = computed(() => !!savedSettings.value && savedSettings.value !== settingsSnapshot())
-const inProgress = record => ['queued', 'running'].includes(record.state)
+const inProgress = record => ['queued', 'running', 'chrome'].includes(record.state)
 const busy = computed(() => records.value.some(inProgress))
 const selectedRecords = computed(() => records.value.filter(record => selected[record.platform]))
 const updating = computed(() => selectedRecords.value.some(record => record.remoteId))
@@ -147,12 +153,13 @@ let screenshotTimer
 
 const platformName = id => platforms.find(platform => platform.id === id)?.name || id
 function accountLabel(account) {
+  if (account?.chrome) return '本机 Chrome · 助手就绪'
   if (account?.verified) return '已验证'
   if (account?.unavailable) return '已保存，暂时无法验证'
   if (account?.connected) return '已保存会话'
   return account?.saved ? '已保存，需重新验证' : '未授权'
 }
-const statusText = state => ({ queued: '排队中', running: '处理中', published: '已公开', review: '待审核', draft: '草稿', pending: '待处理', needs_auth: '待授权', failed: '失败' })[state] || state
+const statusText = state => ({ queued: '排队中', running: '处理中', chrome: '本机 Chrome 保存中', published: '已公开', review: '待审核', draft: '草稿', pending: '待处理', needs_auth: '待授权', failed: '失败' })[state] || state
 const statusType = state => ({ published: 'success', review: 'warning', draft: 'info', pending: 'warning', needs_auth: 'warning', failed: 'danger' })[state] || 'info'
 
 function schedulePoll(version) {
@@ -189,13 +196,20 @@ async function refreshAccounts() {
   const version = generation
   refreshing.value = true
   try {
-    const response = await adminApi.getDistributionAccounts()
-    if (version === generation) setAccounts(response.data || {})
+    const [response, status] = await Promise.all([adminApi.getDistributionAccounts(), detectChrome()])
+    if (version === generation) {
+      chrome.value = status
+      setAccounts(accountsWithChrome(response.data || {}, status))
+    }
   } catch {
     if (version === generation) ElMessage.error('刷新授权状态失败')
   } finally {
     if (version === generation) refreshing.value = false
   }
+}
+
+function detectChrome() {
+  return /Macintosh/.test(navigator.userAgent) && /Chrome\//.test(navigator.userAgent) ? helperStatus() : 'offline'
 }
 
 async function load() {
@@ -215,9 +229,9 @@ async function load() {
       schedulePoll(version)
       return
     }
-    const [configResponse, accountResponse, recordResponse] = await Promise.all([
+    const [configResponse, accountResponse, recordResponse, status] = await Promise.all([
       adminApi.getDistributionConfig(), adminApi.getDistributionAccounts(),
-      adminApi.getArticleDistributions(props.article.id)
+      adminApi.getArticleDistributions(props.article.id), detectChrome()
     ])
     if (version !== generation) return
     Object.assign(config, configResponse.data)
@@ -226,7 +240,8 @@ async function load() {
     ruleForm.juejinCategoryId = existingRules.juejin?.categoryId || ''
     ruleForm.juejinTagIds = (existingRules.juejin?.tagIds || []).join(', ')
     savedSettings.value = settingsSnapshot()
-    setAccounts(accountResponse.data || {}, true)
+    chrome.value = status
+    setAccounts(accountsWithChrome(accountResponse.data || {}, status), true)
     records.value = recordResponse.data || []
     schedulePoll(version)
   } catch {
@@ -298,11 +313,30 @@ async function distribute(retryPlatform) {
       } catch { return }
     }
     if (version !== generation || (dirty.value && !await saveConfig(true))) return
-    const response = await adminApi.distributeArticle(articleId, ids)
+    const local = ids.filter(id => accounts.value[id]?.chrome)
+    const server = ids.filter(id => !local.includes(id))
+    let response
+    if (server.length) response = await adminApi.distributeArticle(articleId, server)
+    // 编辑器占用前台，必须串行。已开始的任务即使关闭弹窗也要回写结果。
+    let failed = false
+    for (const id of local) {
+      try {
+        const { data } = await adminApi.beginChromeDraft(articleId, id)
+        if (data?.platform !== id || !data.taskId) throw new Error('本机任务创建失败')
+        if (version === generation) {
+          records.value = [...records.value.filter(row => row.platform !== id), { platform: id, state: 'chrome' }]
+        }
+        const receipt = await writeDraft(data)
+        await adminApi.finishChromeDraft(articleId, id, receipt)
+        if (receipt.state !== 'draft') failed = true
+      } catch { failed = true }
+    }
+    if (local.length) response = await adminApi.getArticleDistributions(articleId)
     if (version !== generation) return
     records.value = response.data || []
     schedulePoll(version)
-    ElMessage.success('已加入分发队列，正在保存平台草稿')
+    if (failed) ElMessage.warning('部分本机任务未确认，请核对各平台结果')
+    else ElMessage.success(local.length ? '本机草稿已保存，请查看各平台结果' : '已加入分发队列，正在保存平台草稿')
   } catch {
     if (version === generation) {
       // 提交超时时服务端可能已接收任务，重新读记录后再允许操作。

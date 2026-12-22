@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>HazenixDrafts</string>
+  <key>CFBundleIdentifier</key><string>top.hazenix.drafts</string>
+  <key>CFBundleName</key><string>Hazenix Drafts</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>LSUIElement</key><true/>
+  <key>NSAccessibilityUsageDescription</key><string>在当前 Chrome 的知乎和阿里云编辑器中填写并确认博客草稿。</string>
+</dict></plist>

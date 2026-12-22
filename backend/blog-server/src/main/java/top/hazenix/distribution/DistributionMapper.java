@@ -25,10 +25,32 @@ public interface DistributionMapper {
             "VALUES (#{articleId}, #{platform}, #{payload}, 'queued') " +
             "ON CONFLICT (article_id, platform) DO UPDATE SET payload = EXCLUDED.payload, " +
             "state = 'queued', message = NULL, cover_status = NULL, updated_at = CURRENT_TIMESTAMP " +
-            "WHERE article_distribution.state NOT IN ('queued', 'running')")
+            "WHERE article_distribution.state NOT IN ('queued', 'running', 'chrome')")
     int queue(@Param("articleId") Long articleId,
               @Param("platform") String platform,
               @Param("payload") String payload);
+
+    // 本机编辑器可能已自动存稿。超时只允许核对，不能被服务器的队列再次领取。
+    @Select("INSERT INTO article_distribution (article_id, platform, payload, state) " +
+            "VALUES (#{articleId}, #{platform}, #{payload}, 'chrome') " +
+            "ON CONFLICT (article_id, platform) DO UPDATE SET payload = EXCLUDED.payload, " +
+            "state = 'chrome', message = NULL, cover_status = NULL, updated_at = CURRENT_TIMESTAMP " +
+            "WHERE article_distribution.state NOT IN ('queued', 'running', 'chrome') " +
+            "RETURNING article_id, platform, remote_id")
+    DistributionRecord beginChrome(@Param("articleId") Long articleId, @Param("platform") String platform,
+                                   @Param("payload") String payload);
+
+    @Update("UPDATE article_distribution SET state = #{result.state}, message = #{result.message}, " +
+            "remote_id = COALESCE(#{result.remoteId}, remote_id), remote_url = COALESCE(#{result.remoteUrl}, remote_url), " +
+            "cover_status = CASE WHEN payload::jsonb->'article'->>'cover' <> '' THEN 'unsupported' ELSE 'none' END, " +
+            "updated_at = CURRENT_TIMESTAMP WHERE article_id = #{result.articleId} AND platform = #{result.platform} " +
+            "AND state = 'chrome' AND payload::jsonb->>'chromeTask' = #{taskId} " +
+            "AND (remote_id IS NULL OR remote_id = COALESCE(#{result.remoteId}, remote_id))")
+    int finishChrome(@Param("result") DistributionRecord result, @Param("taskId") String taskId);
+
+    @Update("UPDATE article_distribution SET state = 'pending', message = '本机未返回保存结果，请核对平台草稿箱', " +
+            "updated_at = CURRENT_TIMESTAMP WHERE state = 'chrome' AND updated_at < CURRENT_TIMESTAMP - INTERVAL '6 minutes'")
+    int expireChrome();
 
     @Select("WITH selected AS (SELECT article_id, platform FROM article_distribution " +
             "WHERE state = 'queued' ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT 1) " +

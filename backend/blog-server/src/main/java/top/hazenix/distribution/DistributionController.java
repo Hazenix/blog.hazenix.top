@@ -51,6 +51,20 @@ public class DistributionController {
         return Result.success(distributionService.accounts());
     }
 
+    @PostMapping("/articles/{articleId}/chrome/{platform}")
+    public Result<DistributionService.ChromeDraft> beginChrome(@PathVariable Long articleId, @PathVariable String platform) {
+        return Result.success(distributionService.beginChrome(articleId, platform));
+    }
+
+    public record ChromeReceipt(java.util.UUID taskId, String state, String remoteId) {}
+
+    @PostMapping("/articles/{articleId}/chrome/{platform}/result")
+    public Result<Void> finishChrome(@PathVariable Long articleId, @PathVariable String platform,
+                                     @RequestBody ChromeReceipt receipt) {
+        distributionService.finishChrome(articleId, platform, receipt.taskId(), receipt.state(), receipt.remoteId());
+        return Result.success();
+    }
+
     @PostMapping("/accounts/{platform}/start")
     public Result<JsonNode> startLogin(@PathVariable String platform) {
         return Result.success(distributionService.startLogin(platform));

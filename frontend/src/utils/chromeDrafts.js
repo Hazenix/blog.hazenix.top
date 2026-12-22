@@ -1,0 +1,72 @@
+import MarkdownIt from 'markdown-it'
+
+// 使用独立 fetch，避免把管理端的 authentication 请求头带给其他进程。
+const local = 'http://127.0.0.1:47823'
+const options = { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store' }
+const supported = ['zhihu', 'aliyun']
+
+export async function helperStatus(fetcher = fetch) {
+  try {
+    const response = await fetcher(local + '/status', { ...options, signal: AbortSignal.timeout(2000) })
+    const data = await response.json()
+    if (response.ok && data.helper === 'hazenix-chrome-v1') return data.ready ? 'ready' : 'permission'
+  } catch { /* 未运行助手时，其他平台仍可正常使用。 */ }
+  return 'offline'
+}
+
+export function accountsWithChrome(accounts, status) {
+  const next = { ...accounts }
+  if (status === 'ready') {
+    for (const id of supported) next[id] = { ...accounts[id], connected: true, chrome: true, verified: false }
+  }
+  return next
+}
+
+export function editorInput({ taskId, platform, title, remoteId, markdown, sourceUrl }) {
+  if (!supported.includes(platform)) throw new Error('平台不支持本机分发')
+  const md = new MarkdownIt({ html: false, linkify: true })
+  md.normalizeLink = href => {
+    if (href.startsWith('#')) return href
+    try {
+      const url = new URL(href, sourceUrl)
+      return ['https:', 'http:'].includes(url.protocol) ? url.href : href
+    } catch { return href }
+  }
+  const lines = markdown.replace(/\[spacer\]/gi, '').split(/\r?\n/)
+  const tokens = md.parse(lines.join('\n'), {})
+  for (const token of tokens) {
+    if (token.type === 'inline' && token.level === 1 && /^\[toc\]$/i.test(token.content.trim())) {
+      for (let i = token.map[0]; i < token.map[1]; i++) lines[i] = ''
+    }
+  }
+  // 阿里云的 Markdown 编辑器会自行渲染正文。仅改写行内的相对链接，保留围栏代码。
+  if (platform === 'aliyun') {
+    for (const token of tokens) {
+      if (token.type !== 'inline' || !token.map) continue
+      for (let i = token.map[0]; i < token.map[1]; i++) {
+        lines[i] = lines[i].replace(/`[^`]*`|\]\(([^\s)]+)(?=\s|\))/g,
+          (match, href) => href && !/^[a-z][\w+.-]*:/i.test(href) ? '](' + md.normalizeLink(href) : match)
+      }
+    }
+  }
+  const text = lines.join('\n')
+  return { taskId, platform, title, remoteId, body: platform === 'zhihu' ? md.render(text) : text }
+}
+
+export async function writeDraft(draft, fetcher = fetch) {
+  const pending = { taskId: draft.taskId, state: 'pending' }
+  try {
+    const response = await fetcher(local + '/draft', {
+      ...options, method: 'POST', body: JSON.stringify(editorInput(draft)),
+      headers: { 'Content-Type': 'application/json', 'X-Hazenix-Draft': '1' },
+      signal: AbortSignal.timeout(210000),
+    })
+    if (!response.ok) return pending
+    const { taskId, state, remoteId } = await response.json()
+    if (taskId !== draft.taskId || !['draft', 'pending', 'failed', 'needs_auth'].includes(state)) return pending
+    if (remoteId != null && (typeof remoteId !== 'string' || !/^[1-9]\d{0,29}$/.test(remoteId) ||
+      (draft.remoteId && draft.remoteId !== remoteId))) return pending
+    if (state === 'draft' && !remoteId) return pending
+    return { taskId, state, remoteId }
+  } catch { return pending }
+}

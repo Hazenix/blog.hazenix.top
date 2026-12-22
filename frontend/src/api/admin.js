@@ -60,6 +60,14 @@ export const adminApi = {
     return request.post(`${ADMIN_BASE_URL}/distribution/articles/${id}`, { platforms })
   },
 
+  beginChromeDraft(id, platform) {
+    return request.post(`${ADMIN_BASE_URL}/distribution/articles/${id}/chrome/${platform}`)
+  },
+
+  finishChromeDraft(id, platform, receipt) {
+    return request.post(`${ADMIN_BASE_URL}/distribution/articles/${id}/chrome/${platform}/result`, receipt)
+  },
+
   // 获取文章列表
   getArticles(params = {}) {
     return request.get(`${ADMIN_BASE_URL}/articles`, { params })

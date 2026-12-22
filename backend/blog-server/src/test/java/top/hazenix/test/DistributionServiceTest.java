@@ -76,6 +76,45 @@ class DistributionServiceTest {
     }
 
     @Test
+    void chromeDraftUsesServerSnapshotAndPreservesExistingId() {
+        ReflectionTestUtils.setField(service, "publicBaseUrl", "https://example.org/");
+        var article = new Article();
+        article.setId(8L);
+        article.setTitle("测试标题");
+        article.setContent("开头[spacer]结尾");
+        article.setCategoryId(2);
+        article.setStatus(0);
+        var config = new DistributionConfig();
+        config.setIntroTemplate("首发于 {articleUrl}");
+        config.setPlatformRules("{}");
+        when(articleMapper.getById(8L)).thenReturn(article);
+        when(mapper.getConfig()).thenReturn(config);
+        var row = new top.hazenix.distribution.DistributionRecord();
+        row.setRemoteId("9223372036854775808");
+        when(mapper.beginChrome(eq(8L), eq("zhihu"), org.mockito.ArgumentMatchers.anyString())).thenReturn(row);
+        var draft = service.beginChrome(8L, "zhihu");
+        assertEquals("首发于 https://example.org/article/8\n\n开头结尾", draft.markdown());
+        assertEquals(row.getRemoteId(), draft.remoteId());
+        assertThrows(IllegalArgumentException.class, () -> service.beginChrome(8L, "csdn"));
+        assertThrows(IllegalArgumentException.class, () -> service.beginChrome(8L, "aliyun"));
+        article.setStatus(2);
+        assertThrows(IllegalArgumentException.class, () -> service.beginChrome(8L, "zhihu"));
+    }
+
+    @Test
+    void chromeReceiptsCannotPublishSwitchIdsOrFinishStaleJobs() {
+        var task = java.util.UUID.randomUUID();
+        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "zhihu", task, "published", "10"));
+        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "zhihu", task, "draft", ""));
+        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "aliyun", task, "draft", "1?token=x"));
+        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "aliyun", task, "draft", "123"));
+        var result = ArgumentCaptor.forClass(top.hazenix.distribution.DistributionRecord.class);
+        verify(mapper).finishChrome(result.capture(), eq(task.toString()));
+        assertEquals("https://developer.aliyun.com/article/new?edit=123", result.getValue().getRemoteUrl());
+        assertEquals("draft", result.getValue().getState());
+    }
+
+    @Test
     void rejectsUnpublishedArticle() {
         Article article = new Article();
         article.setStatus(2);
