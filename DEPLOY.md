@@ -236,7 +236,11 @@ curl -sS https://<site-domain>/api/user/articles
 - 顶部“文章”下拉菜单显示分类，而不是“暂无分类”。
 - `/categories` 分类页显示分类。
 - 点击分类后进入文章列表并按分类筛选。
+- 在新标签页直接打开一篇已发布文章的中文链接，刷新后仍能看到正文，两次文档请求都应返回 `200`。站内跳转不会触发 Nginx 的文章状态检查。
+- 检查不存在的文章返回 `404`，并确认 `/sitemap.xml` 仍能返回文章链接。
 - `/api/` 相关请求无 4xx/5xx 异常。
+
+如果直链报 `500` 且 Nginx 记录 `auth request unexpected status: 404`，检查部署的 JAR 是否包含 `ArticleSeoOverlayController`。线上 `auth_request` 会向 `/user/articles/seo-status` 传入 `X-Article-URI`，已发布文章应返回 `204`，不存在或未发布的文章应返回 `403`，再由 Nginx 转为 `404`。
 
 ## 9. 回滚
 
