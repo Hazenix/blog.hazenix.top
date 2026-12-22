@@ -8,15 +8,15 @@
       <section v-if="!readOnly">
         <h3 class="font-medium mb-2">目标平台</h3>
         <el-alert v-if="localLogin" type="info" :closable="false" class="mb-3"
-          title="当前服务器不支持在线登录。请先用本机登录工具授权平台账号，完成后点击“刷新授权状态”。" />
+          title="分发使用服务器保存的会话。刷新会重新向平台验证，不会发布文章。首次授权或会话失效时，请用本机登录工具连接账号。" />
         <el-button v-if="localLogin" size="small" class="mb-2" :loading="refreshing" :disabled="submitting" @click="refreshAccounts">刷新授权状态</el-button>
         <div v-for="platform in platforms" :key="platform.id" class="flex items-center justify-between gap-3 py-2 border-b border-gray-200 dark:border-gray-700">
           <div class="flex items-center gap-3">
             <el-checkbox v-model="selected[platform.id]" :disabled="submitting || refreshing || !accounts[platform.id]?.connected">
               {{ platform.name }}
             </el-checkbox>
-            <el-tag :type="accounts[platform.id]?.connected ? 'success' : 'info'" size="small">
-              {{ accounts[platform.id]?.connected ? '已保存会话' : '未授权' }}
+            <el-tag :type="accounts[platform.id]?.connected ? 'success' : accounts[platform.id]?.saved ? 'warning' : 'info'" size="small">
+              {{ accountLabel(accounts[platform.id]) }}
             </el-tag>
           </div>
           <el-button v-if="!localLogin" size="small" @click="openLogin(platform.id)">
@@ -49,7 +49,8 @@
             <span>{{ platformName(record.platform) }}</span>
             <el-tag :type="statusType(record.state)" size="small">{{ statusText(record.state) }}</el-tag>
           </div>
-          <p v-if="record.message" class="text-sm text-gray-600 dark:text-gray-300 mt-1">{{ record.message }}</p>
+          <p v-if="record.state === 'needs_auth' && accounts[record.platform]?.verified" class="text-sm text-gray-600 dark:text-gray-300 mt-1">上次分发时授权不可用，当前已恢复，可单独重试。</p>
+          <p v-else-if="record.message" class="text-sm text-gray-600 dark:text-gray-300 mt-1">{{ record.message }}</p>
           <p v-if="record.coverStatus === 'uploaded'" class="text-xs text-green-700 mt-1">封面已上传</p>
           <p v-else-if="record.coverStatus === 'unsupported'" class="text-xs text-amber-700 mt-1">该平台暂未自动设置封面</p>
           <p v-else-if="record.coverStatus === 'failed' && !record.message?.includes('封面未成功')" class="text-xs text-amber-700 mt-1">封面未成功</p>
@@ -145,6 +146,12 @@ let recordTimer
 let screenshotTimer
 
 const platformName = id => platforms.find(platform => platform.id === id)?.name || id
+function accountLabel(account) {
+  if (account?.verified) return '已验证'
+  if (account?.unavailable) return '已保存，暂时无法验证'
+  if (account?.connected) return '已保存会话'
+  return account?.saved ? '已保存，需重新验证' : '未授权'
+}
 const statusText = state => ({ queued: '排队中', running: '处理中', published: '已公开', review: '待审核', draft: '草稿', pending: '待处理', needs_auth: '待授权', failed: '失败' })[state] || state
 const statusType = state => ({ published: 'success', review: 'warning', draft: 'info', pending: 'warning', needs_auth: 'warning', failed: 'danger' })[state] || 'info'
 
@@ -155,8 +162,14 @@ function schedulePoll(version) {
     try {
       const response = await adminApi.getArticleDistributions(props.article.id)
       if (version !== generation) return
+      const previous = records.value.filter(inProgress)
       records.value = response.data || []
       pollError.value = false
+      if (!readOnly.value && records.value.some(record => record.state === 'needs_auth' &&
+        previous.some(task => task.platform === record.platform))) {
+        await refreshAccounts()
+        if (version !== generation) return
+      }
     } catch {
       if (version !== generation) return
       pollError.value = true

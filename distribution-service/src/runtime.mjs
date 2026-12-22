@@ -7,7 +7,7 @@ export function matchesHeaderRule(pattern, url) {
 }
 
 /** 发布时只需要带 Cookie 的 HTTP 会话；登录仍可使用浏览器上下文。 */
-export function createRuntime(context) {
+export function createRuntime(context, timeout = 60_000) {
   const rules = new Map()
   const storage = new Map()
   const session = new Map()
@@ -36,7 +36,7 @@ export function createRuntime(context) {
       const requestOptions = {
         method: options.method || 'GET',
         headers: Object.fromEntries(headers),
-        timeout: 60_000,
+        timeout,
         failOnStatusCode: false,
       }
       const body = options.body

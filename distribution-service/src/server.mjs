@@ -8,7 +8,7 @@ import { createRuntime } from './runtime.mjs'
 import { checkPublishingSession, draftFailure, safeMessage } from './draft-result.mjs'
 import { configurePlatformRequests } from './platform-request.mjs'
 import { keepExternalLinkText } from './wechat-links.mjs'
-import { hasUsableSession, markSessionExpired, readSession, saveSession, sessionPath, sessionVersion } from './session.mjs'
+import { hasUsableSession, markSessionExpired, readSession, saveSession, sessionPath, sessionVersion, verifySavedSession } from './session.mjs'
 
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const upstreamRoot = join(serviceRoot, '.upstream', 'packages', 'core', 'src', 'adapters', 'platforms')
@@ -86,17 +86,36 @@ async function createPublishingContext(platform) {
   return playwrightRequest.newContext({ storageState: await readSession(platform) })
 }
 
-async function createAdapter(platform, context) {
+async function createAdapter(platform, context, timeout) {
   const [file, className] = platformModules[platform]
   const module = await import(pathToFileURL(join(upstreamRoot, file)).href)
   const adapter = new module[className]()
-  const runtime = createRuntime(context)
+  const runtime = createRuntime(context, timeout)
   await adapter.init(runtime)
   if (platform === 'weixin') {
     adapter.stripExternalLinks = keepExternalLinkText
     adapter.processLatex = content => content
   }
   return { adapter, runtime }
+}
+
+const accountChecks = new Map()
+function accountStatus(platform) {
+  const path = sessionPath(platform)
+  const key = platform + ':' + sessionVersion(path)
+  if (!accountChecks.has(key)) {
+    const check = verifySavedSession(path, async () => {
+      const context = await createPublishingContext(platform)
+      try {
+        const { adapter, runtime } = await createAdapter(platform, context, 5000)
+        return await checkPublishingSession(platform, adapter, runtime)
+      } finally {
+        await context.dispose()
+      }
+    }).finally(() => accountChecks.delete(key))
+    accountChecks.set(key, check)
+  }
+  return accountChecks.get(key)
 }
 
 function send(response, status, data) {
@@ -242,11 +261,12 @@ const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost')
     if (request.method === 'GET' && url.pathname === '/health') return send(response, 200, { ok: true })
     if (request.method === 'GET' && url.pathname === '/accounts') {
-      return send(response, 200, Object.fromEntries(Object.keys(platformModules).map(platform => [platform, {
-        connected: hasUsableSession(sessionPath(platform)),
+      const accounts = await Promise.all(Object.keys(platformModules).map(async platform => [platform, {
+        ...await accountStatus(platform),
         loginOpen: logins.has(platform),
         loginMode: browserLoginEnabled ? 'browser' : 'local',
-      }])))
+      }]))
+      return send(response, 200, Object.fromEntries(accounts))
     }
     const match = /^\/accounts\/(csdn|zhihu|juejin|aliyun|weixin)\/(start|screenshot|input|complete|cancel)$/.exec(url.pathname)
     if (match) {

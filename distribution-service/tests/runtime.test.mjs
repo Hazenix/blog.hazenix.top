@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { request } from 'playwright'
 import { createRuntime } from '../src/runtime.mjs'
-import { hasUsableSession, markSessionExpired, sessionVersion } from '../src/session.mjs'
+import { hasUsableSession, markSessionExpired, sessionVersion, verifySavedSession } from '../src/session.mjs'
 import { checkPublishingSession, safeMessage } from '../src/draft-result.mjs'
 
 test('登录失效后不再默认选中，重新导入后恢复，旧请求不能禁用新会话', async t => {
@@ -23,6 +23,24 @@ test('登录失效后不再默认选中，重新导入后恢复，旧请求不�
   await rename(path + '.new', path)
   await markSessionExpired(path, original)
   assert.equal(hasUsableSession(path), true)
+})
+
+test('刷新区分未授权、平台拒绝和临时异常，原会话恢复后可直接继续分发', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'distribution-check-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'sample.enc')
+  const success = t.mock.fn(async () => null)
+  assert.deepEqual(await verifySavedSession(path, success), { saved: false, connected: false })
+  assert.equal(success.mock.callCount(), 0)
+  await writeFile(path, 'sample')
+  assert.deepEqual(await verifySavedSession(path, async () => ({ state: 'needs_auth' })),
+    { saved: true, connected: false })
+  assert.deepEqual(await verifySavedSession(path, async () => { throw new Error('timeout') }),
+    { saved: true, connected: false, unavailable: true })
+  assert.deepEqual(await verifySavedSession(path, success), { saved: true, connected: true, verified: true })
+  assert.equal(hasUsableSession(path), true)
+  assert.deepEqual(await verifySavedSession(path, async () => ({ state: 'failed' })),
+    { saved: true, connected: true, unavailable: true })
 })
 
 test('阿里云适配器吞掉网络错误时，不把超时、服务异常或空响应误报为登录失效', async () => {

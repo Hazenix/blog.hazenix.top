@@ -28,6 +28,27 @@ export async function markSessionExpired(path, version) {
   }
 }
 
+/** 失效标记仅用于上次校验结果。刷新时仍用原会话向平台确认，避免一次拒绝永久锁住账号。 */
+export async function verifySavedSession(path, verify) {
+  const version = sessionVersion(path)
+  if (!version) return { saved: false, connected: false }
+  try {
+    const problem = await verify()
+    if (sessionVersion(path) !== version) return { saved: true, connected: false, unavailable: true }
+    if (problem?.state === 'needs_auth') {
+      if (hasUsableSession(path)) await markSessionExpired(path, version)
+      return { saved: true, connected: false }
+    }
+    if (!problem) {
+      if (!hasUsableSession(path)) await writeFile(path + '.expired', '', { mode: 0o600 })
+      return { saved: true, connected: true, verified: true }
+    }
+  } catch {
+    // 单个平台异常不能影响其他平台，也不能把联网失败当作登录过期。
+  }
+  return { saved: true, connected: hasUsableSession(path), unavailable: true }
+}
+
 export async function readSession(platform) {
   if (!existsSync(sessionPath(platform))) return undefined
   if (key.length !== 32) throw new Error('DISTRIBUTION_SESSION_KEY 必须是 32 字节密钥的 Base64')
