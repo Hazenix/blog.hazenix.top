@@ -8,7 +8,7 @@ import { createRuntime } from './runtime.mjs'
 import { checkPublishingSession, draftFailure, safeMessage } from './draft-result.mjs'
 import { configurePlatformRequests } from './platform-request.mjs'
 import { keepExternalLinkText } from './wechat-links.mjs'
-import { hasUsableSession, markSessionExpired, readSession, saveSession, sessionPath, sessionVersion, verifySavedSession } from './session.mjs'
+import { hasUsableSession, markSessionExpired, readSession, saveSession, sessionPath, sessionVersion, renewSessions, verifySavedSession } from './session.mjs'
 
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const upstreamRoot = join(serviceRoot, '.upstream', 'packages', 'core', 'src', 'adapters', 'platforms')
@@ -100,22 +100,45 @@ async function createAdapter(platform, context, timeout) {
 }
 
 const accountChecks = new Map()
+const publishing = new Set()
 function accountStatus(platform) {
   const path = sessionPath(platform)
+  // 发稿会话也可能轮换，不能让后台探测用旧会话覆盖它。
+  if (publishing.has(platform)) {
+    return { saved: existsSync(path), connected: hasUsableSession(path), unavailable: true }
+  }
   const key = platform + ':' + sessionVersion(path)
   if (!accountChecks.has(key)) {
+    let updated
     const check = verifySavedSession(path, async () => {
       const context = await createPublishingContext(platform)
       try {
         const { adapter, runtime } = await createAdapter(platform, context, 5000)
-        return await checkPublishingSession(platform, adapter, runtime)
+        const before = await context.storageState()
+        const problem = await checkPublishingSession(platform, adapter, runtime)
+        if (!problem) {
+          const after = await context.storageState()
+          if (JSON.stringify(before.cookies) !== JSON.stringify(after.cookies)) updated = after
+        }
+        return problem
       } finally {
         await context.dispose()
       }
-    }).finally(() => accountChecks.delete(key))
+    }, version => updated && saveSession(platform, updated, version)).finally(() => accountChecks.delete(key))
     accountChecks.set(key, check)
   }
   return accountChecks.get(key)
+}
+
+const renewalHours = Number(process.env.DISTRIBUTION_RENEWAL_HOURS ?? 6)
+if (!Number.isInteger(renewalHours) || renewalHours < 0 || renewalHours > 168) {
+  throw new Error('DISTRIBUTION_RENEWAL_HOURS 应为 0 至 168 的整数')
+}
+if (renewalHours) {
+  const renew = () => renewSessions(Object.keys(platformModules),
+    platform => !logins.has(platform) && hasUsableSession(sessionPath(platform)), accountStatus)
+  setTimeout(renew, 60_000).unref()
+  setInterval(renew, renewalHours * 3_600_000).unref()
 }
 
 function send(response, status, data) {
@@ -231,7 +254,7 @@ async function publish(platform, payload) {
       return draftFailure(safeMessage(result.error || '平台未返回稿件 ID'), createdId, coverStatus)
     }
     await saveJournal(payload.articleId, platform, String(result.postId))
-    if (sessionVersion(path) === version) await saveSession(platform, await context.storageState())
+    if (sessionVersion(path) === version) await saveSession(platform, await context.storageState(), version)
     const notices = [remoteId ? '草稿已更新' : '草稿已创建']
     if (prepared.linkedImages) notices.push(prepared.linkedImages + ' 张正文图片转存失败，已保留原图链接，请检查预览')
     if (coverStatus === 'failed') notices.push('封面未成功')
@@ -289,7 +312,15 @@ const server = createServer(async (request, response) => {
         typeof body.article.markdown !== 'string' || body.article.title.length > 255 || body.article.markdown.length > 17_000_000) {
         return send(response, 400, { error: '无效的分发稿' })
       }
-      return send(response, 200, await publish(body.platform, body))
+      const platform = body.platform
+      if (publishing.has(platform)) return send(response, 409, { error: '该平台正在分发' })
+      publishing.add(platform)
+      try {
+        await accountChecks.get(platform + ':' + sessionVersion(sessionPath(platform)))
+        return send(response, 200, await publish(platform, body))
+      } finally {
+        publishing.delete(platform)
+      }
     }
     return send(response, 404, { error: 'Not Found' })
   } catch (error) {

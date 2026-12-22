@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { request } from 'playwright'
 import { createRuntime } from '../src/runtime.mjs'
-import { hasUsableSession, markSessionExpired, sessionVersion, verifySavedSession } from '../src/session.mjs'
+import { hasUsableSession, markSessionExpired, renewSessions, sessionVersion, verifySavedSession } from '../src/session.mjs'
 import { checkPublishingSession, safeMessage } from '../src/draft-result.mjs'
 
 test('登录失效后不再默认选中，重新导入后恢复，旧请求不能禁用新会话', async t => {
@@ -112,4 +112,35 @@ test('HTTP 发布会话沿用登录 Cookie，无需启动 Chromium', async () =>
     await context.dispose()
     await new Promise(resolve => server.close(resolve))
   }
+})
+
+test('校验成功才持久化平台更新，同期重新授权时忽略旧响应', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'distribution-renew-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'sample.enc')
+  await writeFile(path, 'initial')
+  const persist = t.mock.fn(async () => { await writeFile(path + '.new', 'renewed'); await rename(path + '.new', path) })
+  const status = await verifySavedSession(path, async () => null, persist)
+  assert.equal(status.verified, true)
+  assert.equal(persist.mock.callCount(), 1)
+  await verifySavedSession(path, async () => ({ state: 'failed' }), persist)
+  await verifySavedSession(path, async () => ({ state: 'needs_auth' }), persist)
+  await verifySavedSession(path, async () => {
+    await writeFile(path + '.new', 'new login')
+    await rename(path + '.new', path)
+    return null
+  }, persist)
+  assert.equal(persist.mock.callCount(), 1)
+  assert.equal(hasUsableSession(path), true)
+})
+
+test('定时校验跳过失效账号，逐个检查，单个平台不可用不阻断其余账号', async () => {
+  const events = []
+  await renewSessions(['expired', 'busy', 'first', 'last'], name => ['first', 'last'].includes(name), async name => {
+    events.push(name)
+    await Promise.resolve()
+    events.push(name + '-done')
+    if (name === 'first') return { unavailable: true }
+  })
+  assert.deepEqual(events, ['first', 'first-done', 'last', 'last-done'])
 })
