@@ -170,13 +170,21 @@ ssh blog-prod 'rsync -a --delete /tmp/blog-dist/ <deploy-root>/nginx/html/blog/'
 
 ## 6. 重建与重启服务
 
-后端 jar 已经被 Dockerfile 复制进镜像，因此替换 jar 后需要重建后端镜像并重启后端容器：
+生产环境的博客后端同时使用基础 Compose 文件和分发服务的覆盖配置。覆盖配置提供生产配置文件挂载和分发服务连接参数。只用基础文件重建会丢失这些挂载，可能导致 `Failed to bind properties under 'server.port'` 和容器循环重启。
+
+发布前从正常运行的博客容器读取配置文件列表，按原顺序保存到本次发布的回滚记录。若缺少分发覆盖配置，先从上次成功发布记录核实配置路径。不要打印含密钥的完整 Compose 配置。
+
+替换 jar 后重建并只重启博客后端：
 
 ```bash
 ssh blog-prod 'set -e
 cd <deploy-root>
+files=$(docker inspect -f "{{index .Config.Labels \"com.docker.compose.project.config_files\"}}" blog)
+case "$files" in *,*docker-compose.distribution.yml*) ;; *) echo "未找到分发覆盖配置"; exit 1 ;; esac
+export COMPOSE_FILE=$(printf "%s" "$files" | tr "," ":")
+docker compose config -q
 docker compose build blog
-docker compose up -d blog
+docker compose up -d --no-deps blog
 '
 ```
 
@@ -253,8 +261,10 @@ ssh blog-prod 'set -e
 cd <deploy-root>/blog
 cp blog-server-1.0-SNAPSHOT.jar.bak.<timestamp> blog-server-1.0-SNAPSHOT.jar
 cd <deploy-root>
+export COMPOSE_FILE="<基础配置绝对路径>:<发布前记录的分发覆盖配置绝对路径>"
+docker compose config -q
 docker compose build blog
-docker compose up -d blog
+docker compose up -d --no-deps blog
 '
 ```
 
