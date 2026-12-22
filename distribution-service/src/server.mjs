@@ -207,6 +207,7 @@ async function publish(platform, payload) {
     await saveJournal(payload.articleId, platform, String(result.postId))
     await saveSession(platform, await context.storageState())
     const notices = [remoteId ? '草稿已更新' : '草稿已创建']
+    if (prepared.linkedImages) notices.push(prepared.linkedImages + ' 张正文图片转存失败，已保留原图链接，请检查预览')
     if (coverStatus === 'failed') notices.push('封面未成功')
     if (platform === 'weixin') {
       if (keepExternalLinkText(article.html) !== article.html) notices.push('站外链接已转为不可点击的文本')

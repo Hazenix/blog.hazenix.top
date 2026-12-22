@@ -76,6 +76,22 @@ test('公众号保留相对链接的完整目标，图片与普通链接共用�
   assert.ok(keepExternalLinkText(article.html).includes('前文（https://example.org/article/42）'))
 })
 
+test('转存失败保留可访问的原图并提示，不能跳过下载校验或公众号素材要求', async t => {
+  const source = 'https://93.184.216.34/image.png'
+  const markdown = '![正文](' + source + ')\n\n![同图](' + source + ')\n\n结尾'
+  const download = t.mock.method(globalThis, 'fetch', async () =>
+    new Response('test', { headers: { 'content-type': 'image/png' } }))
+  const adapter = { async uploadImage() { throw new Error('Unexpected end of JSON input') } }
+  const result = await prepareArticle({ markdown }, adapter, 'csdn')
+  assert.equal(result.linkedImages, 1)
+  assert.equal(download.mock.callCount(), 1)
+  assert.ok(result.article.markdown.includes(source))
+  assert.ok(result.article.markdown.includes('结尾'))
+  await assert.rejects(prepareArticle({ markdown }, adapter, 'weixin'), /JSON/)
+  await assert.rejects(prepareArticle({ markdown: '![图](https://127.0.0.1/image.png)' }, adapter, 'csdn'), /内网/)
+  await assert.rejects(prepareArticle({ markdown: '![图](' + pixel + ')' }, adapter, 'csdn'), /JSON/)
+})
+
 test('封面失败单独记录，正文仍可创建草稿', async () => {
   const adapter = { async uploadImage() { throw new Error('upload failed') } }
   const result = await prepareArticle({ markdown: '正文', cover: pixel }, adapter, 'juejin')

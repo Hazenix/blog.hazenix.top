@@ -70,8 +70,7 @@ export async function fetchPublicImage(source, baseUrl) {
   throw new Error('图片重定向次数过多')
 }
 
-async function uploadBodyImage(adapter, source, baseUrl) {
-  const image = await fetchPublicImage(source, baseUrl)
+async function uploadBodyImage(adapter, image) {
   if (typeof adapter.uploadImage === 'function') {
     return adapter.uploadImage(image, `article-image.${image.type.split('/')[1]}`)
   }
@@ -124,12 +123,22 @@ export async function prepareArticle(article, adapter, platform, renderFormula) 
     }
   })
   const uploaded = new Map()
+  let linkedImages = 0
   async function uploadOnce(source) {
     const absolute = articleLink(source, baseUrl)
     if (!uploaded.has(absolute)) {
-      const url = await uploadBodyImage(adapter, absolute, baseUrl)
-      if (!/^https?:\/\//i.test(url)) throw new Error('平台未返回有效的正文图片地址')
-      uploaded.set(absolute, url)
+      const image = await fetchPublicImage(absolute, baseUrl)
+      try {
+        const url = await uploadBodyImage(adapter, image)
+        if (!/^https?:\/\//i.test(url)) throw new Error('平台未返回有效的正文图片地址')
+        uploaded.set(absolute, url)
+      } catch (error) {
+        // 只保留已验证可下载的公开原图。公众号要求平台素材，不能使用站外链接。
+        if (platform === 'weixin' || !/^https:\/\//i.test(absolute) ||
+          /验证码|登录|captcha|unauthorized/i.test(error.message)) throw error
+        uploaded.set(absolute, absolute)
+        linkedImages++
+      }
     }
     return uploaded.get(absolute)
   }
@@ -164,6 +173,10 @@ export async function prepareArticle(article, adapter, platform, renderFormula) 
     const html = document.toString()
     node.value = /^<a\s[^>]*>$/i.test(node.value) ? html.replace(/<\/a>$/i, '') : html
     changed = true
+  }
+  if (['csdn', 'juejin', 'zhihu'].includes(platform)) {
+    // 正文已按语法树处理。上游正则再处理会误传代码示例，或重复上传保留的外链。
+    adapter.processImages = async content => content
   }
   if (platform === 'aliyun' && typeof adapter.uploadArticleImage === 'function') {
     // 上游会再下载、上传一次。只允许复用本篇已经转存成功的图片。
@@ -212,5 +225,5 @@ export async function prepareArticle(article, adapter, platform, renderFormula) 
       coverStatus = 'failed'
     }
   }
-  return { article: preparedArticle, coverStatus, coverUrl }
+  return { article: preparedArticle, coverStatus, coverUrl, linkedImages }
 }
