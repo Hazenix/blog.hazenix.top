@@ -1,5 +1,6 @@
 <template>
-  <div class="relative w-full h-screen overflow-hidden">
+  <!-- 星空画布是透明的，底色由首页容器提供，避免依赖全局 body 样式的加载顺序。 -->
+  <div class="relative w-full h-screen overflow-hidden bg-black">
     <!-- 星空背景 -->
     <GalaxyBackground
       class="absolute inset-0 z-0 pointer-events-auto"
@@ -72,9 +73,3 @@ const goToHome = () => {
   window.location.href = '/home?fromIndex=true';
 };
 </script>
-
-<style>
-body {
-  background-color: #000; /* 黑色背景 */
-}
-</style>
