@@ -4,13 +4,10 @@ import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { chromium, request as playwrightRequest } from 'playwright'
 import { createRuntime } from './runtime.mjs'
-import { prepareArticle } from './content.mjs'
 import { draftFailure, safeMessage } from './draft-result.mjs'
 import { configurePlatformRequests } from './platform-request.mjs'
 import { keepExternalLinkText } from './wechat-links.mjs'
-import { createFormulaRenderer } from './formula.mjs'
 import { readSession, saveSession, sessionPath } from './session.mjs'
 
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -32,11 +29,7 @@ if (!token || token.includes('YOUR_') || key.length !== 32) {
 }
 if (!existsSync(upstreamRoot)) throw new Error('未找到 Wechatsync Core，请先运行 npm run setup:upstream')
 
-const adapters = {}
-for (const [platform, [file, className]] of Object.entries(platformModules)) {
-  const module = await import(pathToFileURL(join(upstreamRoot, file)).href)
-  adapters[platform] = module[className]
-}
+// 小内存服务器按需加载适配器，健康检查与查询授权状态不需要加载浏览器、解析器或公式引擎。
 // 上游默认会打印请求和平台响应；其中可能带有登录令牌或用户内容。
 const upstreamLogger = await import(pathToFileURL(join(serviceRoot, '.upstream', 'packages', 'core', 'src', 'lib', 'logger.ts')).href)
 upstreamLogger.setLoggerConfig({ enabled: false })
@@ -58,6 +51,7 @@ let browser
 const logins = new Map()
 
 async function getBrowser() {
+  const { chromium } = await import('playwright')
   browser ||= await chromium.launch({ headless: true })
   return browser
 }
@@ -87,12 +81,15 @@ async function createContext(platform) {
 }
 
 async function createPublishingContext(platform) {
+  const { request: playwrightRequest } = await import('playwright')
   // 平台适配器发布草稿只走 HTTP；复用登录 Cookie 即可，不占用生产机的浏览器内存。
   return playwrightRequest.newContext({ storageState: await readSession(platform) })
 }
 
 async function createAdapter(platform, context) {
-  const adapter = new adapters[platform]()
+  const [file, className] = platformModules[platform]
+  const module = await import(pathToFileURL(join(upstreamRoot, file)).href)
+  const adapter = new module[className]()
   const runtime = createRuntime(context)
   await adapter.init(runtime)
   if (platform === 'weixin') {
@@ -191,7 +188,12 @@ async function publish(platform, payload) {
     const { adapter, runtime } = await createAdapter(platform, context)
     const auth = await adapter.checkAuth()
     if (!auth.isAuthenticated) return { state: 'needs_auth', message: '平台登录已失效，请重新授权' }
-    const renderFormula = platform === 'weixin' ? createFormulaRenderer() : undefined
+    const { prepareArticle } = await import('./content.mjs')
+    let renderer
+    const renderFormula = async (latex, display) => {
+      renderer ||= (await import('./formula.mjs')).createFormulaRenderer()
+      return renderer(latex, display)
+    }
     const prepared = await prepareArticle(payload.article, adapter, platform, renderFormula)
     const { article, coverUrl } = prepared
     coverStatus = prepared.coverStatus

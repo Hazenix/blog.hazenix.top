@@ -22,4 +22,4 @@ ENV NODE_ENV=production
 ENV DISTRIBUTION_BROWSER_LOGIN_ENABLED=false
 USER node
 EXPOSE 9091
-CMD ["./node_modules/.bin/tsx", "src/server.mjs"]
+CMD ["node", "--import", "tsx", "src/server.mjs"]

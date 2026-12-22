@@ -65,11 +65,16 @@ export function createRuntime(context) {
         responseHeaders.append(name, value)
       }
       const empty = [204, 205, 304].includes(response.status())
-      return new Response(empty ? null : await response.body(), {
-        status: response.status(),
-        statusText: response.statusText(),
-        headers: responseHeaders,
-      })
+      try {
+        return new Response(empty ? null : await response.body(), {
+          status: response.status(),
+          statusText: response.statusText(),
+          headers: responseHeaders,
+        })
+      } finally {
+        // 长文有多次图片请求，及时释放 Playwright 缓存的原始响应。
+        await response.dispose()
+      }
     },
     cookies: {
       get: cookiesFor,

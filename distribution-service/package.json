@@ -8,7 +8,7 @@
   "scripts": {
     "setup:upstream": "node scripts/setup-upstream.mjs",
     "login:local": "node --import tsx scripts/login-local.mjs",
-    "start": "tsx src/server.mjs",
+    "start": "node --import tsx src/server.mjs",
     "test": "node --import tsx --test tests/*.test.mjs"
   },
   "dependencies": {
