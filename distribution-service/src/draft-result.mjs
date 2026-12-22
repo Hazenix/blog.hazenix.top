@@ -1,3 +1,31 @@
+// 部分上游 checkAuth 会把网络故障和 HTTP 5xx 一并吞掉，返回未登录。
+// 检查时只保留状态，不把请求头、用户信息或响应正文写入任务记录。
+export async function checkPublishingSession(platform, adapter, runtime) {
+  const fetch = runtime.fetch
+  let failure = '网络请求未完成'
+  runtime.fetch = async (...args) => {
+    const response = await fetch.apply(runtime, args)
+    if ([401, 403].includes(response.status)) {
+      failure = null
+    } else if (!response.ok) {
+      failure = 'HTTP ' + response.status
+    } else if (platform !== 'weixin' && !await response.clone().json().catch(() => null)) {
+      failure = '平台返回的账号信息格式异常'
+    } else {
+      failure = null
+    }
+    return response
+  }
+  try {
+    const auth = await adapter.checkAuth()
+    if (auth.isAuthenticated) return null
+    if (failure) return { state: 'failed', message: '未能检查登录状态（' + failure + '），请稍后单独重试' }
+    return { state: 'needs_auth', message: '平台未确认登录，请在平台完成验证并重新授权' }
+  } finally {
+    runtime.fetch = fetch
+  }
+}
+
 export function safeMessage(message) {
   const detail = String(message || '操作失败')
   // HTTP 库的异常可能附带整段请求头、签名 URL、响应正文或多行调用日志。

@@ -3,7 +3,25 @@ import { createServer } from 'node:http'
 import test from 'node:test'
 import { request } from 'playwright'
 import { createRuntime } from '../src/runtime.mjs'
-import { safeMessage } from '../src/draft-result.mjs'
+import { checkPublishingSession, safeMessage } from '../src/draft-result.mjs'
+
+test('阿里云适配器吞掉网络错误时，不把超时、服务异常或空响应误报为登录失效', async () => {
+  const { AliyunAdapter } = await import('../.upstream/packages/core/src/adapters/platforms/aliyun.ts')
+  for (const [fetch, state] of [
+    [async () => { throw new Error('Timeout') }, 'failed'],
+    [async () => new Response('gateway error', { status: 502 }), 'failed'],
+    [async () => new Response(''), 'failed'],
+    [async () => new Response('', { status: 401 }), 'needs_auth'],
+    [async () => Response.json({ success: true, data: { uccId: 'sample' } }), undefined],
+  ]) {
+    const adapter = new AliyunAdapter()
+    const runtime = { ...createRuntime({}), fetch }
+    await adapter.init(runtime)
+    const result = await checkPublishingSession('aliyun', adapter, runtime)
+    assert.equal(result?.state, state)
+    assert.equal(runtime.fetch, fetch)
+  }
+})
 
 test('多个 Set-Cookie 留在会话中，不传给适配器，保留掘金要求的 CSRF 响应头', async () => {
   const server = createServer((incoming, response) => {

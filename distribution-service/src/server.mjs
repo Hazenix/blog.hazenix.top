@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createRuntime } from './runtime.mjs'
-import { draftFailure, safeMessage } from './draft-result.mjs'
+import { checkPublishingSession, draftFailure, safeMessage } from './draft-result.mjs'
 import { configurePlatformRequests } from './platform-request.mjs'
 import { keepExternalLinkText } from './wechat-links.mjs'
 import { readSession, saveSession, sessionPath } from './session.mjs'
@@ -186,8 +186,8 @@ async function publish(platform, payload) {
   let coverStatus = 'none'
   try {
     const { adapter, runtime } = await createAdapter(platform, context)
-    const auth = await adapter.checkAuth()
-    if (!auth.isAuthenticated) return { state: 'needs_auth', message: '平台登录已失效，请重新授权' }
+    const sessionError = await checkPublishingSession(platform, adapter, runtime)
+    if (sessionError) return sessionError
     const { prepareArticle } = await import('./content.mjs')
     let renderer
     const renderFormula = async (latex, display) => {
