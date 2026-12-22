@@ -1,9 +1,29 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
+import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { request } from 'playwright'
 import { createRuntime } from '../src/runtime.mjs'
+import { hasUsableSession, markSessionExpired, sessionVersion } from '../src/session.mjs'
 import { checkPublishingSession, safeMessage } from '../src/draft-result.mjs'
+
+test('登录失效后不再默认选中，重新导入后恢复，旧请求不能禁用新会话', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'distribution-test-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'sample.enc')
+  assert.equal(hasUsableSession(path), false)
+  await writeFile(path, 'first')
+  const original = sessionVersion(path)
+  assert.equal(hasUsableSession(path), true)
+  await markSessionExpired(path, original)
+  assert.equal(hasUsableSession(path), false)
+  await writeFile(path + '.new', 'second')
+  await rename(path + '.new', path)
+  await markSessionExpired(path, original)
+  assert.equal(hasUsableSession(path), true)
+})
 
 test('阿里云适配器吞掉网络错误时，不把超时、服务异常或空响应误报为登录失效', async () => {
   const { AliyunAdapter } = await import('../.upstream/packages/core/src/adapters/platforms/aliyun.ts')

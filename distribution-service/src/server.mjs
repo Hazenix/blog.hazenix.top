@@ -8,7 +8,7 @@ import { createRuntime } from './runtime.mjs'
 import { checkPublishingSession, draftFailure, safeMessage } from './draft-result.mjs'
 import { configurePlatformRequests } from './platform-request.mjs'
 import { keepExternalLinkText } from './wechat-links.mjs'
-import { readSession, saveSession, sessionPath } from './session.mjs'
+import { hasUsableSession, markSessionExpired, readSession, saveSession, sessionPath, sessionVersion } from './session.mjs'
 
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const upstreamRoot = join(serviceRoot, '.upstream', 'packages', 'core', 'src', 'adapters', 'platforms')
@@ -180,14 +180,19 @@ async function cancelLogin(platform) {
 }
 
 async function publish(platform, payload) {
-  if (!existsSync(sessionPath(platform))) return { state: 'needs_auth', message: '请先授权平台账号' }
+  const path = sessionPath(platform)
+  if (!hasUsableSession(path)) return { state: 'needs_auth', message: '请先授权平台账号' }
+  const version = sessionVersion(path)
   const context = await createPublishingContext(platform)
   let submitted = false
   let coverStatus = 'none'
   try {
     const { adapter, runtime } = await createAdapter(platform, context)
     const sessionError = await checkPublishingSession(platform, adapter, runtime)
-    if (sessionError) return sessionError
+    if (sessionError) {
+      if (sessionError.state === 'needs_auth') await markSessionExpired(path, version)
+      return sessionError
+    }
     const { prepareArticle } = await import('./content.mjs')
     let renderer
     const renderFormula = async (latex, display) => {
@@ -207,7 +212,7 @@ async function publish(platform, payload) {
       return draftFailure(safeMessage(result.error || '平台未返回稿件 ID'), createdId, coverStatus)
     }
     await saveJournal(payload.articleId, platform, String(result.postId))
-    await saveSession(platform, await context.storageState())
+    if (sessionVersion(path) === version) await saveSession(platform, await context.storageState())
     const notices = [remoteId ? '草稿已更新' : '草稿已创建']
     if (prepared.linkedImages) notices.push(prepared.linkedImages + ' 张正文图片转存失败，已保留原图链接，请检查预览')
     if (coverStatus === 'failed') notices.push('封面未成功')
@@ -238,7 +243,7 @@ const server = createServer(async (request, response) => {
     if (request.method === 'GET' && url.pathname === '/health') return send(response, 200, { ok: true })
     if (request.method === 'GET' && url.pathname === '/accounts') {
       return send(response, 200, Object.fromEntries(Object.keys(platformModules).map(platform => [platform, {
-        connected: existsSync(sessionPath(platform)),
+        connected: hasUsableSession(sessionPath(platform)),
         loginOpen: logins.has(platform),
         loginMode: browserLoginEnabled ? 'browser' : 'local',
       }])))
