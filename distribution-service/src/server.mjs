@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium, request as playwrightRequest } from 'playwright'
 import { createRuntime } from './runtime.mjs'
 import { prepareArticle } from './content.mjs'
-import { draftFailure } from './draft-result.mjs'
+import { draftFailure, safeMessage } from './draft-result.mjs'
 import { configurePlatformRequests } from './platform-request.mjs'
 import { keepExternalLinkText } from './wechat-links.mjs'
 import { createFormulaRenderer } from './formula.mjs'
@@ -105,13 +105,6 @@ async function createAdapter(platform, context) {
 function send(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
   response.end(JSON.stringify(data))
-}
-
-function safeMessage(message) {
-  return String(message || '操作失败')
-    .replace(/https?:\/\/[^\s"'<>]+/gi, '[URL]')
-    .replace(/(token|cookie|secret|authorization|key)\s*[:=]\s*[^\s,;]+/gi, '$1=[REDACTED]')
-    .slice(0, 300)
 }
 
 async function readJson(request) {

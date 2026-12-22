@@ -14,6 +14,15 @@ test('只移除正文中的留白标记，并保留代码与公式', async () =>
   assert.match(result.article.markdown, /x\^2/)
 })
 
+test('外部分发移除独立目录指令，保留代码示例和普通链接', async () => {
+  const markdown = ['[toc]', '# 标题', '~~~md\n[toc]\n~~~', '[TOC](https://example.org)', '结尾'].join('\n\n')
+  const { article } = await prepareArticle({ markdown }, {}, 'zhihu')
+  assert.doesNotMatch(article.html, /<p>\[toc\]/i)
+  assert.match(article.html, /<code[^>]*>\[toc\]/)
+  assert.ok(article.html.includes('href="https://example.org"'))
+  assert.match(article.html, /结尾/)
+})
+
 test('正文图片先上传，代码围栏中的图片不上传', async () => {
   const uploaded = []
   const adapter = { async uploadImage() { uploaded.push(true); return 'https://example.com/uploaded.png' } }

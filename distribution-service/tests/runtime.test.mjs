@@ -3,6 +3,35 @@ import { createServer } from 'node:http'
 import test from 'node:test'
 import { request } from 'playwright'
 import { createRuntime } from '../src/runtime.mjs'
+import { safeMessage } from '../src/draft-result.mjs'
+
+test('多个 Set-Cookie 留在会话中，不传给适配器，保留掘金要求的 CSRF 响应头', async () => {
+  const server = createServer((incoming, response) => {
+    response.writeHead(200, { 'Set-Cookie': ['first=one; Path=/', 'second=two; Path=/'], 'x-ware-csrf-token': 'sample' })
+    response.end('ok')
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const context = await request.newContext()
+  try {
+    const runtime = createRuntime(context)
+    const response = await runtime.fetch('http://127.0.0.1:' + server.address().port)
+    assert.equal(response.headers.get('set-cookie'), null)
+    assert.equal(response.headers.get('x-ware-csrf-token'), 'sample')
+    assert.equal(await runtime.getCookie('127.0.0.1', 'second'), 'two')
+    assert.equal(await response.text(), 'ok')
+  } finally {
+    await context.dispose()
+    await new Promise(resolve => server.close(resolve))
+  }
+})
+
+test('异常信息隐藏多行会话头、授权信息和签名参数', () => {
+  for (const message of ['Headers.append: "csrf_session_id=example\nother=value" is an invalid header value.',
+    'Authorization: Bearer example', 'request failed\n  - Cookie: other=example', 'error https://example.com/upload?signature=example']) {
+    assert.doesNotMatch(safeMessage(message), /example|other=value/)
+  }
+  assert.equal(safeMessage('HTTP 500\ntrace'), 'HTTP 500')
+})
 
 test('HTTP 发布会话沿用登录 Cookie，无需启动 Chromium', async () => {
   const server = createServer((incoming, response) => {

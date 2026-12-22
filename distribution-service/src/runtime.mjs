@@ -57,9 +57,13 @@ export function createRuntime(context) {
       }
 
       const response = await http.fetch(url, requestOptions)
-      const responseHeaders = { ...response.headers() }
-      delete responseHeaders['content-encoding']
-      delete responseHeaders['content-length']
+      // Playwright 已解压响应并维护 Cookie。合并的 Set-Cookie 中可能有换行，
+      // 直接传给 Web Headers 既会抛错，也会把会话内容带进异常消息。
+      const responseHeaders = new Headers()
+      for (const { name, value } of response.headersArray()) {
+        if (/^(set-cookie2?|content-encoding|content-length)$/i.test(name)) continue
+        responseHeaders.append(name, value)
+      }
       const empty = [204, 205, 304].includes(response.status())
       return new Response(empty ? null : await response.body(), {
         status: response.status(),

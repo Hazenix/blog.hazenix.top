@@ -98,13 +98,17 @@ export async function prepareArticle(article, adapter, platform, renderFormula) 
   const markdown = article.markdown.replace(/\[spacer\]/gi, '')
   const processor = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkStringify)
   const tree = processor.parse(markdown)
+  // 博客的目录指令在外部编辑器会显示成普通文字，只移除顶层独立段落。
+  const tocNodes = tree.children.filter(node => node.type === 'paragraph' &&
+    node.children.length === 1 && node.children[0].type === 'text' && /^\[toc\]$/i.test(node.children[0].value.trim()))
+  tree.children = tree.children.filter(node => !tocNodes.includes(node))
   const baseUrl = article.source?.url
   const definitions = new Map()
   const linkReferences = new Set()
   const images = []
   const htmlNodes = []
   const formulaNodes = []
-  let changed = false
+  let changed = tocNodes.length > 0
   visit(tree, node => {
     if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node)
     if (node.type === 'linkReference') linkReferences.add(node.identifier)
