@@ -93,6 +93,7 @@
 import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { frontendApi } from '@/api/frontend'
+import { buildApiURL } from '@/utils/apiConfig'
 
 const liked = ref(localStorage.getItem('site_liked') === '1')
 const likeCount = ref(0)
@@ -100,7 +101,8 @@ const urgeCount = ref(0)
 const showSubscribeDialog = ref(false)
 const subscribeEmail = ref('')
 const subscribing = ref(false)
-const feedUrl = `${import.meta.env.VITE_API_BASE_URL}/feed`
+// RSS 阅读器需要完整地址，生产环境的 API 前缀默认是相对路径 /api。
+const feedUrl = new URL(buildApiURL('/feed'), window.location.origin).href
 
 const copyFeed = () => {
   navigator.clipboard.writeText(feedUrl)
