@@ -10,7 +10,8 @@
 
 - 后端：Spring Boot fat jar，容器内以 `/app.jar` 运行。
 - 前端：Vue/Vite 构建后的静态文件，由 Nginx 容器挂载目录提供。
-- 反向代理：Nginx 将 `/api/` 转发到后端容器，其它路径走前端静态资源和 SPA fallback。
+- 反向代理：Nginx 去掉 `/api/` 前缀后转发到后端容器，普通页面走前端静态资源和 SPA fallback。
+- RSS：旧地址 `/feed` 通过 `301` 跳转到 `/api/feed`，保留查询参数。
 - 缓存：Redis 容器，后端使用 Spring Cache。
 - 数据库：PostgreSQL 容器。
 
@@ -241,6 +242,7 @@ curl -sS https://<site-domain>/api/user/articles
 至少检查：
 
 - 首页能打开。
+- 访问 `/feed?src=reader` 应返回 `301`，跟随跳转到 `/api/feed?src=reader` 后应返回 `200` 和 `application/rss+xml`。
 - 顶部“文章”下拉菜单显示分类，而不是“暂无分类”。
 - `/categories` 分类页显示分类。
 - 点击分类后进入文章列表并按分类筛选。
