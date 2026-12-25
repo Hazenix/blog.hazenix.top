@@ -39,6 +39,31 @@ struct Draft: Codable {
     func accepts(_ url: URL) -> Bool {
         url == editor || (remoteId == nil && id(url) != nil)
     }
+
+    // 已有的知乎草稿在辅助功能树中可能只给出实际标题，不再显示 placeholder。
+    func matchesTitle(role: String, label: @autoclosure () -> String, value: @autoclosure () -> String,
+                      verifying: Bool = false) -> Bool {
+        guard role == "AXTextArea" || role == "AXTextField" else { return false }
+        let hint = label()
+        if hint == "标题" || hint.hasPrefix(platform == .zhihu ? "请输入标题" : "请填写标题") { return true }
+        return platform == .zhihu && (remoteId != nil || verifying) && role == "AXTextArea" && value() == title
+    }
+
+    // 登录页只用来判断是否缺少会话，绝不能将它作为可填写的编辑页。
+    func isSignIn(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.port == nil, url.user == nil, url.password == nil else { return false }
+        switch platform {
+        case .zhihu:
+            return url.host == "www.zhihu.com" && url.path == "/signin"
+        case .aliyun:
+            return ["account.aliyun.com", "passport.aliyun.com"].contains(url.host ?? "") &&
+                url.path == "/login/login.htm"
+        }
+    }
+
+    func canFollow(_ previous: Platform, secondsElapsed: TimeInterval, samePage: Bool) -> Bool {
+        samePage && previous != platform && (0..<20).contains(secondsElapsed)
+    }
 }
 
 struct Receipt: Encodable {

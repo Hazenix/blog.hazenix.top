@@ -39,11 +39,9 @@ private extension AXUIElement {
 private struct Fields {
     let title, body: AXUIElement
 
-    init?(_ document: AXUIElement, _ platform: Platform) {
-        let titleHint = platform == .zhihu ? "请输入标题" : "请填写标题"
+    init?(_ document: AXUIElement, _ draft: Draft, verifying: Bool = false) {
         guard let title = document.first({
-            ["AXTextArea", "AXTextField"].contains($0.role) &&
-                ($0.label.hasPrefix(titleHint) || $0.label == "标题")
+            draft.matchesTitle(role: $0.role, label: $0.label, value: $0.text, verifying: verifying)
         }) else { return nil }
         var foundTitle = false
         guard let body = document.first({ node in
@@ -58,7 +56,7 @@ private struct Fields {
 // 只对刚从文章管理页打开的编辑器操作。没有后台按键监听，不读取浏览器配置或网站存储。
 final class Editor {
     private let chrome = "com.google.Chrome"
-    private var continuation: (url: URL, until: Date)?
+    private var continuation: (page: AXUIElement, platform: Platform, finished: TimeInterval)?
     private var app: AXUIElement?
     private var pid: pid_t = 0
 
@@ -126,18 +124,29 @@ final class Editor {
         pid = browser.processIdentifier
         app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app!, 1)
-        guard let start = page()?.url else { return failed }
-        let allowed = start.absoluteString == Request.origin + "/admin/articles" ||
-            (start == continuation?.url && (continuation?.until ?? .distantPast) > Date())
+        guard let start = page(), let startURL = start.url else { return failed }
+        let fromBatch = continuation.map {
+            draft.canFollow($0.platform, secondsElapsed: ProcessInfo.processInfo.systemUptime - $0.finished,
+                            samePage: CFEqual($0.page, start))
+        } ?? false
         continuation = nil
-        guard allowed, openEditor(draft.editor, in: chromeURL) else { return failed }
+        guard startURL.absoluteString == Request.origin + "/admin/articles" || fromBatch,
+              openEditor(draft.editor, in: chromeURL) else { return failed }
+        // 同批的第二个平台从第一个编辑器或其登录提示页继续。切换标签后立即失效。
+        // 不缓存登录页地址，其中可能带有临时的跳转参数。
+        defer {
+            if let last = page(), !CFEqual(start, last), let url = last.url,
+               draft.accepts(url) || draft.isSignIn(url) {
+                continuation = (last, draft.platform, ProcessInfo.processInfo.systemUptime)
+            }
+        }
         let baseline: (AXUIElement, Fields)? = wait(27) {
-            guard let document = current(draft), let fields = Fields(document, draft.platform) else { return nil }
+            guard let document = current(draft), let fields = Fields(document, draft) else { return nil }
             if draft.remoteId != nil && fields.title.text.isEmpty { return nil }
             return (document, fields)
         }
         guard let (document, fields) = baseline else {
-            if let host = page()?.url?.host, ["www.zhihu.com", "account.aliyun.com", "passport.aliyun.com"].contains(host) {
+            if let url = page()?.url, draft.isSignIn(url) {
                 return Receipt(draft, "needs_auth")
             }
             return failed
@@ -172,11 +181,10 @@ final class Editor {
         guard current(draft)?.url == url, openEditor(url, in: chromeURL) else { return Receipt(draft, "pending", id) }
         let verified: Bool? = wait(30) {
             guard let reloaded = page(), reloaded.url == url, !CFEqual(reloaded, document),
-                  let result = Fields(reloaded, draft.platform), result.title.text == draft.title,
+                  let result = Fields(reloaded, draft, verifying: true), result.title.text == draft.title,
                   result.body.text == expected else { return nil }
             return true
         }
-        continuation = (url, Date().addingTimeInterval(20))
         return Receipt(draft, verified == true ? "draft" : "pending", id)
     }
 }

@@ -17,6 +17,25 @@ struct Tests {
         assert(!newDraft.accepts(URL(string: "https://www.zhihu.com/signin")!))
         assert(!newDraft.accepts(URL(string: "https://zhuanlan.zhihu.com:8443/write")!))
         assert(!newDraft.accepts(URL(string: "https://zhuanlan.zhihu.com/write?returnTo=https://example.org")!))
+        let existing = Draft(taskId: UUID(), platform: .zhihu, title: "原题", remoteId: id, body: "<p>新正文</p>")
+        assert(existing.matchesTitle(role: "AXTextArea", label: "", value: "原题"))
+        assert(!existing.matchesTitle(role: "AXTextArea", label: "", value: "其他稿件"))
+        assert(!existing.matchesTitle(role: "AXStaticText", label: "标题", value: "原题"))
+        assert(!newDraft.matchesTitle(role: "AXTextArea", label: "", value: "文章"))
+        assert(newDraft.matchesTitle(role: "AXTextArea", label: "", value: "文章", verifying: true))
+        assert(newDraft.matchesTitle(role: "AXTextArea", label: "请输入标题（最多 100 个字）", value: ""))
+        assert(update.matchesTitle(role: "AXTextField", label: "请填写标题", value: ""))
+        let login = URL(string: "https://account.aliyun.com/login/login.htm?redirect=test")!
+        assert(update.isSignIn(login) && !update.accepts(login))
+        assert(!existing.isSignIn(login))
+        assert(!update.isSignIn(URL(string: "https://account.aliyun.com.evil.example/login/login.htm")!))
+        assert(!update.isSignIn(URL(string: "https://account.aliyun.com/other")!))
+        assert(!update.isSignIn(URL(string: "http://account.aliyun.com/login/login.htm")!))
+        assert(existing.isSignIn(URL(string: "https://www.zhihu.com/signin?next=test")!))
+        assert(update.canFollow(.zhihu, secondsElapsed: 2, samePage: true))
+        assert(!update.canFollow(.aliyun, secondsElapsed: 2, samePage: true))
+        assert(!update.canFollow(.zhihu, secondsElapsed: 30, samePage: true))
+        assert(!update.canFollow(.zhihu, secondsElapsed: 2, samePage: false))
         let header = "POST /draft HTTP/1.1\r\nHost: 127.0.0.1:47823\r\nOrigin: https://blog.hazenix.top\r\nContent-Type: application/json\r\nX-Hazenix-Draft: 1\r\nContent-Length: 1024"
         assert(Request(header)?.length == 1024)
         for bad in [header + "\r\nContent-Length: 4", header + "\r\nTransfer-Encoding: chunked",
@@ -32,6 +51,6 @@ struct Tests {
         let decoded = try JSONDecoder().decode(Draft.self, from: JSONEncoder().encode(newDraft))
         assert(decoded.taskId == newDraft.taskId)
         assert(receipt.taskId == newDraft.taskId.uuidString.lowercased() && receipt.remoteId == "123")
-        print("PASS: editor origins, draft IDs, request validation, receipt")
+        print("PASS: title matching, sign-in redirects, sequential drafts, editor origins, draft IDs, request validation, receipt")
     }
 }
