@@ -1,8 +1,41 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 import { accountsWithChrome, editorInput, writeDraft, helperStatus } from '../src/utils/chromeDrafts.js'
 
 const sample = { taskId: 'test-task', platform: 'zhihu', title: '测试标题', markdown: '首发于[本站](/home)\n\n[toc]\n\n内容[spacer]结尾\n\n```md\n[toc]\n```', remoteId: '2123456789012345678', sourceUrl: 'https://example.org/article/a' }
+test('区分助手权限、就绪及其他本机服务，探测不发送后台凭据', async () => {
+  for (const [helper, ready, expected] of [
+    ['hazenix-chrome-v1', false, 'permission'], ['hazenix-chrome-v1', true, 'ready'],
+    ['hazenix-chrome-v1', 'false', 'offline'], ['other', true, 'offline']
+  ]) {
+    const status = await helperStatus(async (url, init) => {
+      assert.equal(url, 'http://127.0.0.1:47823/status')
+      assert.equal(init.credentials, 'omit')
+      assert.equal(init.referrerPolicy, 'no-referrer')
+      assert.equal(init.redirect, 'error')
+      return Response.json({ helper, ready })
+    })
+    assert.equal(status, expected)
+  }
+})
+test('只将实际拦截助手请求的 connect-src 报为策略问题，探测结束后移除监听', async () => {
+  const events = new EventTarget()
+  const refused = (blockedURI, disposition = 'enforce', effectiveDirective = 'connect-src') => async () => {
+    const violation = Object.assign(new Event('securitypolicyviolation'), { blockedURI, disposition, effectiveDirective })
+    setTimeout(() => events.dispatchEvent(violation), 0)
+    throw new TypeError('Failed to fetch')
+  }
+  const local = 'http://127.0.0.1:47823'
+  assert.equal(await helperStatus(refused(local), events), 'policy')
+  assert.equal(await helperStatus(refused(local + '/status'), events), 'policy')
+  assert.equal(await helperStatus(refused(local, 'report'), events), 'offline')
+  assert.equal(await helperStatus(refused(local, 'enforce', 'img-src'), events), 'offline')
+  assert.equal(await helperStatus(refused(local + '0'), events), 'offline')
+  assert.equal(await helperStatus(refused('https://example.org'), events), 'offline')
+  assert.equal(getEventListeners(events, 'securitypolicyviolation').length, 0)
+})
+
 test('助手在线时只切换两个平台，不冒充已验证登录', () => {
   const accounts = { zhihu: { saved: true, connected: false }, juejin: { verified: true } }
   const active = accountsWithChrome(accounts, 'ready')

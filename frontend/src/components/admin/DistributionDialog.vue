@@ -7,7 +7,7 @@
     <div v-else class="space-y-5">
       <section v-if="!readOnly">
         <h3 class="font-medium mb-2">目标平台</h3>
-        <el-alert v-if="localLogin || chrome === 'ready'" type="info" :closable="false" class="mb-3" :title="chromeHint" />
+        <el-alert v-if="localLogin || chrome !== 'offline'" :type="chrome === 'policy' ? 'warning' : 'info'" :closable="false" class="mb-3" :title="chromeHint" />
         <el-button v-if="localLogin" size="small" class="mb-2" :loading="refreshing" :disabled="submitting" @click="refreshAccounts">刷新授权状态</el-button>
         <div v-for="platform in platforms" :key="platform.id" class="flex items-center justify-between gap-3 py-2 border-b border-gray-200 dark:border-gray-700">
           <div class="flex items-center gap-3">
@@ -110,7 +110,8 @@ const chrome = ref('offline')
 const chromeHint = computed(() => ({
   ready: '知乎和阿里云用本机 Chrome 当前账号保存草稿。助手会打开编辑器并覆盖剪贴板。同步期间请保持后台页面打开，暂时不要切换窗口或复制内容。',
   permission: '本机助手尚无辅助功能权限。请在 macOS 系统设置中允许 Hazenix Drafts 后刷新。其余平台照常使用服务器会话。',
-  offline: '正在使用服务器会话。要复用知乎、阿里云的登录态，请在 Mac 上打开 Hazenix Drafts，再刷新授权状态。',
+  policy: '页面安全策略（CSP）拦截了本机助手。请重新加载文章管理页，若仍然提示拦截，请检查后台的 connect-src 配置。',
+  offline: '正在使用服务器会话。要复用知乎、阿里云的登录态，请在 Mac 上打开 Hazenix Drafts，确认 Chrome 允许本站访问本地网络，再刷新授权状态。',
 })[chrome.value])
 const localLogin = computed(() => platforms.some(platform => accounts.value[platform.id]?.loginMode === 'local'))
 const records = ref([])

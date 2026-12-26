@@ -5,12 +5,27 @@ const local = 'http://127.0.0.1:47823'
 const options = { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store' }
 const supported = ['zhihu', 'aliyun']
 
-export async function helperStatus(fetcher = fetch) {
+export async function helperStatus(fetcher = fetch, events = globalThis.document) {
+  let blocked = false
+  // 跨来源的违规事件可能只提供被拦截的源，不能用前缀匹配其他端口。
+  function onViolation({ disposition, effectiveDirective, blockedURI }) {
+    if (disposition === 'enforce' && effectiveDirective === 'connect-src' &&
+      [local, local + '/', local + '/status'].includes(blockedURI)) blocked = true
+  }
+  events?.addEventListener('securitypolicyviolation', onViolation)
   try {
     const response = await fetcher(local + '/status', { ...options, signal: AbortSignal.timeout(2000) })
     const data = await response.json()
-    if (response.ok && data.helper === 'hazenix-chrome-v1') return data.ready ? 'ready' : 'permission'
-  } catch { /* 未运行助手时，其他平台仍可正常使用。 */ }
+    if (response.ok && data.helper === 'hazenix-chrome-v1' && typeof data.ready === 'boolean') {
+      return data.ready ? 'ready' : 'permission'
+    }
+  } catch {
+    // fetch 先拒绝，Chrome 随后才分发 securitypolicyviolation。
+    await new Promise(resolve => setTimeout(resolve, 0))
+    if (blocked) return 'policy'
+  } finally {
+    events?.removeEventListener('securitypolicyviolation', onViolation)
+  }
   return 'offline'
 }
 

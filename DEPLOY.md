@@ -189,14 +189,20 @@ docker compose up -d --no-deps blog
 '
 ```
 
-前端静态资源是 Nginx 挂载目录，通常上传后无需重建 Nginx 镜像。若修改了 Nginx 配置，则执行：
+前端静态资源是 Nginx 挂载目录，通常上传后无需重建 Nginx 镜像。若修改 Nginx 配置，先备份现有文件。单文件挂载时，替换宿主机文件可能使容器仍读取旧文件。核对宿主机和容器内文件的 SHA-256 一致后，检查并平滑重载。
 
 ```bash
 ssh blog-prod 'set -e
-nginx -t || docker exec nginx nginx -t
-docker compose up -d nginx
+docker exec nginx nginx -t
+docker exec nginx nginx -s reload
 '
 ```
+
+### 后台连接本机草稿助手
+
+对照 [Nginx 示例](docs/nginx-blog.conf) 合并 `$blog_draft_connect` 的两处赋值和原有 `connect-src` 中的引用。只修改博客的 HTTPS server。保留其他来源与指令，避免追加第二条 CSP。后台使用 `try_files /index.html =404`，保证仪表盘和文章管理加载同一条后台策略。不要直接用示例覆盖生产配置。
+
+发布前在测试站点执行 `node frontend/scripts/check-draft-csp.mjs <站点源地址>`，发布后执行 `node frontend/scripts/check-draft-csp.mjs` 检查线上响应。只有后台文档能访问助手的 `/status` 和 `/draft`。若检查失败，恢复原配置，重新检查并重载。已打开的管理页须重新加载文档，弹窗内刷新授权状态不会更新 CSP。
 
 ## 7. 缓存处理
 
