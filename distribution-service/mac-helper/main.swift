@@ -20,6 +20,11 @@ final class App: NSObject, NSApplicationDelegate {
             server?.onError = { DispatchQueue.main.async { self.failed = true; self.refresh() } }
             server?.start()
         } catch { failed = true }
+        // 用当前进程的签名申请权限。定时刷新和网页探测只读状态，不触发系统提示。
+        if !failed {
+            let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+            _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        }
         refresh()
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in self.refresh() }
     }
