@@ -9,6 +9,16 @@ struct Tests {
         assert(newDraft.valid && update.valid)
         assert(update.editor.absoluteString == "https://developer.aliyun.com/article/new?edit=\(id)")
         assert(update.accepts(update.editor))
+        let aliyun = Draft(taskId: UUID(), platform: .aliyun, title: "文章", remoteId: nil, body: "内容")
+        let routed = URL(string: update.editor.absoluteString + "#/")!
+        assert(aliyun.accepts(URL(string: aliyun.editor.absoluteString + "#/")!))
+        assert(aliyun.id(routed) == id && update.accepts(routed))
+        assert(!update.accepts(URL(string: aliyun.editor.absoluteString + "?edit=123#/")!))
+        for suffix in ["#/other", "#/../", "?next=other#/", "#/#/"] {
+            assert(!aliyun.accepts(URL(string: aliyun.editor.absoluteString + suffix)!))
+            assert(!update.accepts(URL(string: update.editor.absoluteString + suffix)!))
+        }
+        assert(!newDraft.accepts(URL(string: newDraft.editor.absoluteString + "#/")!))
         assert(!update.accepts(URL(string: "https://developer.aliyun.com/article/new")!))
         assert(!update.accepts(URL(string: "https://developer.aliyun.com/article/new?edit=123")!))
         assert(!newDraft.accepts(URL(string: "https://zhuanlan.zhihu.com.evil.org/write")!))

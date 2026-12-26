@@ -27,8 +27,14 @@ struct Draft: Codable {
         }
     }
 
-    func id(_ url: URL) -> String? {
+    // 阿里云加载完成后会在新建和编辑地址上追加 #/，其他片段仍不允许。
+    private func editorAddress(_ url: URL) -> String {
         let value = url.absoluteString
+        return platform == .aliyun && value.hasSuffix("#/") ? String(value.dropLast(2)) : value
+    }
+
+    func id(_ url: URL) -> String? {
+        let value = editorAddress(url)
         let prefix = platform == .zhihu ? "https://zhuanlan.zhihu.com/p/" : "https://developer.aliyun.com/article/new?edit="
         let suffix = platform == .zhihu ? "/edit" : ""
         guard value.hasPrefix(prefix), value.hasSuffix(suffix) else { return nil }
@@ -37,7 +43,7 @@ struct Draft: Codable {
     }
 
     func accepts(_ url: URL) -> Bool {
-        url == editor || (remoteId == nil && id(url) != nil)
+        editorAddress(url) == editor.absoluteString || (remoteId == nil && id(url) != nil)
     }
 
     // 已有的知乎草稿在辅助功能树中可能只给出实际标题，不再显示 placeholder。

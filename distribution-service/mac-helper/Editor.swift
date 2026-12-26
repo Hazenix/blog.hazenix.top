@@ -1,5 +1,7 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
+import os
 
 private extension AXUIElement {
     func attribute(_ key: String) -> CFTypeRef? {
@@ -56,6 +58,7 @@ private struct Fields {
 // 只对刚从文章管理页打开的编辑器操作。没有后台按键监听，不读取浏览器配置或网站存储。
 final class Editor {
     private let chrome = "com.google.Chrome"
+    private let log = Logger(subsystem: "top.hazenix.drafts", category: "editor")
     private var continuation: (page: AXUIElement, platform: Platform, finished: TimeInterval)?
     private var app: AXUIElement?
     private var pid: pid_t = 0
@@ -81,12 +84,15 @@ final class Editor {
         return semaphore.wait(timeout: .now() + 5) == .success && success
     }
 
-    private func menuAction(_ labels: [String]) -> Bool {
-        guard let menu = app?.element("AXMenuBar"),
-              let edit = menu.children.first(where: { ["编辑", "編輯", "Edit"].contains($0.label) }),
-              let item = edit.first({ $0.role == "AXMenuItem" && labels.contains($0.label) }, depth: 3)
-        else { return false }
-        return item.press()
+    // 只发送给先前核对过的 Chrome 进程，不依赖菜单语言和菜单项是否已经展开。
+    private func command(_ key: Int) -> Bool {
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: false) else { return false }
+        down.flags = .maskCommand
+        up.flags = .maskCommand
+        down.postToPid(pid)
+        up.postToPid(pid)
+        return true
     }
 
     private func paste(_ content: String, html: Bool, into field: AXUIElement, on document: AXUIElement, for draft: Draft) -> Bool {
@@ -95,17 +101,30 @@ final class Editor {
                   CFEqual(document, actual), CFEqual(focused, field) else { return false }
             return true
         }
-        guard AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else { return false }
-        Thread.sleep(forTimeInterval: 0.15)
-        guard focused(), menuAction(["全选", "全選", "Select All"]) else { return false }
+        guard let active = current(draft), CFEqual(document, active),
+              AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
+              wait(2, { focused() ? true : nil }) == true else {
+            log.error("Editor field did not receive focus")
+            return false
+        }
+        func hasSelection() -> Bool {
+            (field.attribute("AXSelectedText") as? String)?.isEmpty == false
+        }
+        if !field.text.isEmpty {
+            guard focused(), command(kVK_ANSI_A),
+                  wait(2, { hasSelection() ? true : nil }) == true else {
+                log.error("Could not select existing editor text")
+                return false
+            }
+        }
         // 不读取原剪贴板。只有编辑器字段仍有焦点，且剪贴板未被其他进程改写时才粘贴。
         let board = NSPasteboard.general
         board.clearContents()
         guard board.setString(content, forType: html ? .html : .string) else { return false }
         let version = board.changeCount
-        guard focused(), version == board.changeCount, menuAction(["粘贴", "貼上", "Paste"]) else { return false }
-        Thread.sleep(forTimeInterval: 0.4)
-        return true
+        guard focused(), version == board.changeCount, command(kVK_ANSI_V) else { return false }
+        // 派发按键不代表内容已插入，不能把仍被选中的旧正文当作本次保存结果。
+        return wait(5, { !hasSelection() && !field.text.isEmpty ? true : nil }) == true
     }
 
     private func wait<T>(_ seconds: Int, _ check: () -> T?) -> T? {
@@ -149,6 +168,7 @@ final class Editor {
             if let url = page()?.url, draft.isSignIn(url) {
                 return Receipt(draft, "needs_auth")
             }
+            log.error("Timed out waiting for the foreground editor and its fields")
             return failed
         }
         // 新建页如果恢复了旧的本地草稿，不能覆盖这份未关联的稿件。
@@ -159,32 +179,49 @@ final class Editor {
             let id = current(draft)?.url.flatMap(draft.id) ?? draft.remoteId
             return Receipt(draft, "pending", id)
         }
-        guard current(draft) != nil, paste(draft.title, html: false, into: fields.title, on: document, for: draft),
-              fields.title.text == draft.title, current(draft) != nil,
-              paste(draft.body, html: draft.platform == .zhihu, into: fields.body, on: document, for: draft) else { return pending() }
+        if fields.title.text != draft.title {
+            guard paste(draft.title, html: false, into: fields.title, on: document, for: draft),
+                  wait(3, { fields.title.text == draft.title ? true : nil }) == true else {
+                log.error("Could not confirm the title")
+                return pending()
+            }
+        }
+        // 标题变化可能让站点重建正文框，粘贴前重新定位。
+        guard let refreshed = Fields(document, draft, verifying: true), refreshed.title.text == draft.title,
+              paste(draft.body, html: draft.platform == .zhihu, into: refreshed.body, on: document, for: draft) else {
+            log.error("Could not paste the body")
+            return pending()
+        }
 
         Thread.sleep(forTimeInterval: 1.2)
-        let expected = fields.body.text
+        let expected = refreshed.body.text
         guard !expected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let active = current(draft), CFEqual(document, active) else { return pending() }
         if draft.platform == .aliyun {
             guard expected == draft.body,
                   let save = active.first({ $0.role == "AXButton" && $0.label == "存为草稿" }),
-                  current(draft) != nil, save.press() else { return pending() }
+                  let foreground = current(draft), CFEqual(foreground, active), save.press() else {
+                log.error("Could not confirm Markdown or save the draft")
+                return pending()
+            }
         }
         // 第一次保存会由网站分配 ID。重新打开草稿，核对正文及标题，避免将本地输入当作落库成功。
         guard let url: URL = wait(35, {
             guard let url = current(draft)?.url, draft.id(url) != nil else { return nil }
             return url
-        }), let id = draft.id(url) else { return pending() }
+        }), let id = draft.id(url) else {
+            log.error("No draft ID in the editor address")
+            return pending()
+        }
         Thread.sleep(forTimeInterval: draft.platform == .zhihu ? 7 : 3)
         guard current(draft)?.url == url, openEditor(url, in: chromeURL) else { return Receipt(draft, "pending", id) }
         let verified: Bool? = wait(30) {
-            guard let reloaded = page(), reloaded.url == url, !CFEqual(reloaded, document),
+            guard let reloaded = current(draft), let address = reloaded.url, draft.id(address) == id, !CFEqual(reloaded, document),
                   let result = Fields(reloaded, draft, verifying: true), result.title.text == draft.title,
                   result.body.text == expected else { return nil }
             return true
         }
+        if verified != true { log.error("Draft readback did not match") }
         return Receipt(draft, verified == true ? "draft" : "pending", id)
     }
 }
