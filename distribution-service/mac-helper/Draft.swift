@@ -46,6 +46,35 @@ struct Draft: Codable {
         editorAddress(url) == editor.absoluteString || (remoteId == nil && id(url) != nil)
     }
 
+    func matchesSavedBody(_ expected: String, _ actual: String) -> Bool {
+        guard !actual.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if expected == actual { return true }
+        // 阿里云会删掉结尾换行。Markdown 的缩进、空格和正文中的空行都须保留。
+        if platform == .aliyun {
+            return expected.hasPrefix(actual) && expected.dropFirst(actual.count).allSatisfy(\.isNewline)
+        }
+        // 知乎富文本落库后会整理段首、段尾及空白行，逐行核对所有非空段落。
+        func paragraphs(_ text: String) -> [String] {
+            text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        return paragraphs(expected) == paragraphs(actual)
+    }
+
+    // 阿里云新建页可能保存成功却不跳转。只读回本次时间段内唯一的同名稿，随后再核对全文。
+    func savedDraftIndex(_ entries: [[String]], since start: Date, now: Date) -> Int? {
+        guard platform == .aliyun, remoteId == nil else { return nil }
+        let clock = DateFormatter()
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        clock.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let matches = entries.indices.filter { index in
+            let entry = entries[index]
+            guard entry.count == 2, entry[0] == title, let time = clock.date(from: entry[1]) else { return false }
+            return time >= start.addingTimeInterval(-1) && time <= now.addingTimeInterval(1)
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
     // 已有的知乎草稿在辅助功能树中可能只给出实际标题，不再显示 placeholder。
     func matchesTitle(role: String, label: @autoclosure () -> String, value: @autoclosure () -> String,
                       verifying: Bool = false) -> Bool {

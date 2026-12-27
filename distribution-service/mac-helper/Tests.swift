@@ -4,6 +4,7 @@ import ApplicationServices
 @main
 struct Tests {
     static func main() throws {
+        assert(!ChromeAccess.editorConfiguration().activates)
         let probe = ChromeAccess.options(prompt: false)
         let request = ChromeAccess.options(prompt: true)
         assert(probe[kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String] == nil)
@@ -20,6 +21,26 @@ struct Tests {
         assert(update.editor.absoluteString == "https://developer.aliyun.com/article/new?edit=\(id)")
         assert(update.accepts(update.editor))
         let aliyun = Draft(taskId: UUID(), platform: .aliyun, title: "文章", remoteId: nil, body: "内容")
+        assert(aliyun.matchesSavedBody("标题\n    code\n\n\n\n", "标题\n    code"))
+        assert(!aliyun.matchesSavedBody("标题\n    code\n", "标题\ncode"))
+        assert(!aliyun.matchesSavedBody("第一行\n第二行", "第一行"))
+        assert(newDraft.matchesSavedBody("  段落 \n \n 代码 A\n", "段落\n代码 A"))
+        assert(!newDraft.matchesSavedBody("段落\n代码 A", "段落\n代码A"))
+        assert(!newDraft.matchesSavedBody("段落\n末尾", "段落末尾"))
+        assert(!newDraft.matchesSavedBody("  ", ""))
+        let start = Date(timeIntervalSince1970: 1735689600)
+        let recent = "2025-01-01 08:00:07"
+        let old = "2024-12-31 08:00:07"
+        func candidate(_ entries: [[String]]) -> Int? {
+            aliyun.savedDraftIndex(entries, since: start, now: start.addingTimeInterval(15))
+        }
+        assert(candidate([["文章", old], ["文章", recent]]) == 1)
+        assert(candidate([["文章", old], ["其他", recent]]) == nil)
+        assert(candidate([["文章", recent], ["文章", recent]]) == nil)
+        assert(candidate([["文章", "2025-01-01 08:30:30"]]) == nil)
+        assert(candidate([["文章", "bad-date"]]) == nil)
+        assert(update.savedDraftIndex([["文章", recent]], since: start, now: start.addingTimeInterval(15)) == nil)
+        assert(newDraft.savedDraftIndex([["文章", recent]], since: start, now: start.addingTimeInterval(15)) == nil)
         let routed = URL(string: update.editor.absoluteString + "#/")!
         assert(aliyun.accepts(URL(string: aliyun.editor.absoluteString + "#/")!))
         assert(aliyun.id(routed) == id && update.accepts(routed))
@@ -71,6 +92,6 @@ struct Tests {
         let decoded = try JSONDecoder().decode(Draft.self, from: JSONEncoder().encode(newDraft))
         assert(decoded.taskId == newDraft.taskId)
         assert(receipt.taskId == newDraft.taskId.uuidString.lowercased() && receipt.remoteId == "123")
-        print("PASS: Chrome permission scope, title matching, sign-in redirects, sequential drafts, editor origins, draft IDs, request validation, receipt")
+        print("PASS: Chrome permission scope, title matching, sign-in redirects, sequential drafts, editor origins, draft IDs, request validation, receipt, saved body, recent Aliyun draft")
     }
 }

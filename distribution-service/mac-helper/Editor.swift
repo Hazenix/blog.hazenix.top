@@ -6,6 +6,12 @@ import os
 enum ChromeAccess {
     static let bundleID = "com.google.Chrome"
 
+    static func editorConfiguration() -> NSWorkspace.OpenConfiguration {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        return configuration
+    }
+
     static func options(prompt: Bool) -> [String: Any] {
         var options: [String: Any] = [:]
         if #available(macOS 27.3, *) {
@@ -54,6 +60,17 @@ private extension AXUIElement {
     }
 
     func press() -> Bool { AXUIElementPerformAction(self, kAXPressAction as CFString) == .success }
+
+    var staticText: String { text.isEmpty ? label : text }
+
+    func draftRow() -> [AXUIElement] {
+        var values: [AXUIElement] = []
+        _ = first({ node in
+            if node.role == "AXStaticText" && !node.staticText.isEmpty { values.append(node) }
+            return values.count > 2
+        }, depth: 5)
+        return values
+    }
 }
 
 private struct Fields {
@@ -91,10 +108,12 @@ final class Editor {
         return document
     }
 
-    private func openEditor(_ url: URL, in chromeURL: URL) -> Bool {
+    private func openEditor(_ url: URL, in chromeURL: URL, from source: AXUIElement) -> Bool {
+        // 请求交给系统前再次确认用户仍停在原页，切走后不把 Chrome 拉回前台。
+        guard let active = page(), CFEqual(source, active) else { return false }
         let semaphore = DispatchSemaphore(value: 0)
         var success = false
-        NSWorkspace.shared.open([url], withApplicationAt: chromeURL, configuration: .init()) { application, error in
+        NSWorkspace.shared.open([url], withApplicationAt: chromeURL, configuration: ChromeAccess.editorConfiguration()) { application, error in
             success = application?.processIdentifier == self.pid && error == nil
             semaphore.signal()
         }
@@ -127,19 +146,29 @@ final class Editor {
         func hasSelection() -> Bool {
             (field.attribute("AXSelectedText") as? String)?.isEmpty == false
         }
-        if !field.text.isEmpty {
+        let original = field.text
+        if !original.isEmpty {
             guard focused(), command(kVK_ANSI_A),
                   wait(2, { hasSelection() ? true : nil }) == true else {
                 log.error("Could not select existing editor text")
                 return false
             }
         }
+        let selection = field.attribute("AXSelectedText") as? String
+        if !original.isEmpty && selection?.isEmpty != false { return false }
         // 不读取原剪贴板。只有编辑器字段仍有焦点，且剪贴板未被其他进程改写时才粘贴。
         let board = NSPasteboard.general
+        guard focused() else { return false }
         board.clearContents()
         guard board.setString(content, forType: html ? .html : .string) else { return false }
         let version = board.changeCount
-        guard focused(), version == board.changeCount, command(kVK_ANSI_V) else { return false }
+        // 系统提示可能短暂抢走焦点。只在同一文档、原输入框和选区均未变化时粘贴。
+        guard wait(2, { focused() ? true : nil }) == true,
+              field.text == original, selection == field.attribute("AXSelectedText") as? String,
+              focused(), version == board.changeCount, command(kVK_ANSI_V) else {
+            log.error("Editor selection, focus or clipboard changed before paste")
+            return false
+        }
         // 派发按键不代表内容已插入，不能把仍被选中的旧正文当作本次保存结果。
         return wait(5, { !hasSelection() && !field.text.isEmpty ? true : nil }) == true
     }
@@ -153,6 +182,34 @@ final class Editor {
         return nil
     }
 
+    // 新开一个只读回查页，避免在仍有未保存文字的编辑器里切换稿件。
+    private func readAliyunDraft(_ draft: Draft, since start: Date, from original: AXUIElement, in chromeURL: URL) -> String? {
+        guard draft.platform == .aliyun, draft.remoteId == nil, let address = original.url, draft.accepts(address),
+              openEditor(draft.editor, in: chromeURL, from: original) else { return nil }
+        let page: AXUIElement? = wait(15) {
+            guard let page = current(draft), !CFEqual(original, page), page.url.flatMap(draft.id) == nil,
+                  let inbox = page.first({ $0.role == "AXStaticText" && $0.staticText == "草稿箱" }),
+                  let currentPage = current(draft), CFEqual(page, currentPage), inbox.press() else { return nil }
+            return page
+        }
+        guard let page else { return nil }
+        let selected: AXUIElement? = wait(8) {
+            guard let active = current(draft), CFEqual(page, active),
+                  let dialog = page.first({ $0.label == "草稿箱" && $0.role != "AXStaticText" }),
+                  let list = dialog.first({ $0.role == "AXList" }) else { return nil }
+            let rows = list.children.map { $0.draftRow() }
+            guard let index = draft.savedDraftIndex(rows.map { $0.map(\.staticText) }, since: start, now: Date()) else { return nil }
+            return rows[index][0]
+        }
+        guard let selected, let foreground = current(draft), CFEqual(page, foreground), selected.press() else { return nil }
+        return wait(20) {
+            guard let document = current(draft), let id = document.url.flatMap(draft.id),
+                  let fields = Fields(document, draft, verifying: true), fields.title.text == draft.title,
+                  draft.matchesSavedBody(draft.body, fields.body.text) else { return nil }
+            return id
+        }
+    }
+
     func run(_ draft: Draft) -> Receipt {
         let failed = Receipt(draft, "failed")
         guard let browser = NSWorkspace.shared.frontmostApplication, browser.bundleIdentifier == ChromeAccess.bundleID,
@@ -160,14 +217,18 @@ final class Editor {
         pid = browser.processIdentifier
         app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app!, 1)
-        guard let start = page(), let startURL = start.url else { return failed }
+        // Chrome 首次开启无障碍树时，窗口可能先于网页节点出现。
+        guard let start = wait(3, { page() }), let startURL = start.url else {
+            log.error("Could not locate the foreground article page")
+            return failed
+        }
         let fromBatch = continuation.map {
             draft.canFollow($0.platform, secondsElapsed: ProcessInfo.processInfo.systemUptime - $0.finished,
                             samePage: CFEqual($0.page, start))
         } ?? false
         continuation = nil
         guard startURL.absoluteString == Request.origin + "/admin/articles" || fromBatch,
-              openEditor(draft.editor, in: chromeURL) else { return failed }
+              openEditor(draft.editor, in: chromeURL, from: start) else { return failed }
         // 同批的第二个平台从第一个编辑器或其登录提示页继续。切换标签后立即失效。
         // 不缓存登录页地址，其中可能带有临时的跳转参数。
         defer {
@@ -196,6 +257,7 @@ final class Editor {
             let id = current(draft)?.url.flatMap(draft.id) ?? draft.remoteId
             return Receipt(draft, "pending", id)
         }
+        let started = Date()
         if fields.title.text != draft.title {
             guard paste(draft.title, html: false, into: fields.title, on: document, for: draft),
                   wait(3, { fields.title.text == draft.title ? true : nil }) == true else {
@@ -210,12 +272,29 @@ final class Editor {
             return pending()
         }
 
+        // 粘贴会重建正文控件。等同一页的标题和正文稳定后再读取，不能继续使用旧节点。
         Thread.sleep(forTimeInterval: 1.2)
-        let expected = refreshed.body.text
-        guard !expected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let active = current(draft), CFEqual(document, active) else { return pending() }
+        var failure = "window"
+        let expected: String? = wait(10) {
+            guard let active = page() else { return nil }
+            guard let address = active.url, draft.accepts(address) else { failure = "editor URL"; return nil }
+            guard CFEqual(document, active) else { failure = "document changed"; return nil }
+            guard let fields = Fields(active, draft, verifying: true) else { failure = "fields"; return nil }
+            guard fields.title.text == draft.title else { failure = "title"; return nil }
+            let body = fields.body.text
+            guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { failure = "empty body"; return nil }
+            guard draft.platform != .aliyun || draft.matchesSavedBody(draft.body, body) else {
+                failure = "Markdown length \(body.utf16.count), expected \(draft.body.utf16.count)"
+                return nil
+            }
+            return body
+        }
+        guard let expected else {
+            log.error("Could not read the foreground editor after paste: \(failure, privacy: .public)")
+            return pending()
+        }
         if draft.platform == .aliyun {
-            guard expected == draft.body,
+            guard let active = current(draft), CFEqual(document, active),
                   let save = active.first({ $0.role == "AXButton" && $0.label == "存为草稿" }),
                   let foreground = current(draft), CFEqual(foreground, active), save.press() else {
                 log.error("Could not confirm Markdown or save the draft")
@@ -223,19 +302,25 @@ final class Editor {
             }
         }
         // 第一次保存会由网站分配 ID。重新打开草稿，核对正文及标题，避免将本地输入当作落库成功。
-        guard let url: URL = wait(35, {
+        guard let url: URL = wait(draft.platform == .aliyun ? 8 : 35, {
             guard let url = current(draft)?.url, draft.id(url) != nil else { return nil }
             return url
         }), let id = draft.id(url) else {
-            log.error("No draft ID in the editor address")
-            return pending()
+            if let id = readAliyunDraft(draft, since: started, from: document, in: chromeURL) {
+                return Receipt(draft, "draft", id)
+            }
+            log.error("Could not verify a new draft ID in the editor or draft list")
+            return Receipt(draft, "pending", draft.remoteId)
         }
         Thread.sleep(forTimeInterval: draft.platform == .zhihu ? 7 : 3)
-        guard current(draft)?.url == url, openEditor(url, in: chromeURL) else { return Receipt(draft, "pending", id) }
+        guard current(draft)?.url == url, openEditor(url, in: chromeURL, from: document) else {
+            log.error("Could not reopen the saved editor")
+            return Receipt(draft, "pending", id)
+        }
         let verified: Bool? = wait(30) {
             guard let reloaded = current(draft), let address = reloaded.url, draft.id(address) == id, !CFEqual(reloaded, document),
                   let result = Fields(reloaded, draft, verifying: true), result.title.text == draft.title,
-                  result.body.text == expected else { return nil }
+                  draft.matchesSavedBody(expected, result.body.text) else { return nil }
             return true
         }
         if verified != true { log.error("Draft readback did not match") }
