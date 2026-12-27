@@ -97,6 +97,20 @@ struct Draft: Codable {
         return editorAddress(url) == editor.absoluteString || (remoteId == nil && id(url) != nil)
     }
 
+    // 输入只来自禁用原始 HTML 的 MarkdownIt。核对所有可见文字，忽略排版空白和 AX 图片占位符。
+    func matchesPastedText(_ actual: String) -> Bool {
+        let text = body.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&amp;", with: "&")
+        func visible(_ value: String) -> String {
+            value.filter { !$0.isWhitespace && $0 != "\u{fffc}" }
+        }
+        let expected = visible(text)
+        return !expected.isEmpty && expected == visible(actual)
+    }
+
     func matchesSavedBody(_ expected: String, _ actual: String) -> Bool {
         guard !actual.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         if expected == actual { return true }
@@ -188,6 +202,7 @@ struct Draft: Codable {
 // 新建页只允许在同一文档内取得一次稿号。切页后即使又切回来，也须重新发起分发。
 struct EditorTarget {
     private let draft: Draft
+    var didPaste = false
     private(set) var remoteId: String?
     private(set) var interrupted = false
 
@@ -198,7 +213,7 @@ struct EditorTarget {
 
     mutating func observe(_ address: URL?, sameDocument: Bool) -> Bool {
         guard !interrupted, sameDocument, let address, draft.accepts(address),
-              remoteId == nil || remoteId == draft.id(address) else {
+              (didPaste && remoteId == nil) || remoteId == draft.id(address) else {
             interrupted = true
             return false
         }

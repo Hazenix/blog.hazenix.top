@@ -104,7 +104,14 @@ struct Tests {
         assert(!target.observe(routed, sameDocument: false))
         assert(!target.observe(aliyun.editor, sameDocument: true))
         assert(target.pending(.save).reason == .foreground && target.pending(.save).remoteId == nil)
+        for (draft, url) in [(newDraft, URL(string: "https://zhuanlan.zhihu.com/p/123/edit")!), (aliyun, routed), (weixin, edited)] {
+            var otherDraft = EditorTarget(draft)
+            assert(!otherDraft.observe(url, sameDocument: true))
+            assert(otherDraft.remoteId == nil)
+        }
         var savedTarget = EditorTarget(aliyun)
+        assert(savedTarget.observe(aliyun.editor, sameDocument: true))
+        savedTarget.didPaste = true
         assert(savedTarget.observe(routed, sameDocument: true))
         assert(!savedTarget.observe(URL(string: aliyun.editor.absoluteString + "?edit=123"), sameDocument: true))
         assert(savedTarget.pending(.readback).remoteId == id)
@@ -126,6 +133,12 @@ struct Tests {
         assert(!newDraft.accepts(URL(string: "https://zhuanlan.zhihu.com:8443/write")!))
         assert(!newDraft.accepts(URL(string: "https://zhuanlan.zhihu.com/write?returnTo=https://example.org")!))
         let existing = Draft(taskId: UUID(), platform: .zhihu, title: "原题", remoteId: id, body: "<p>新正文</p>")
+        assert(!existing.matchesPastedText("旧正文"))
+        assert(!existing.matchesPastedText("新正"))
+        let rich = Draft(taskId: UUID(), platform: .weixin, title: "富文本", remoteId: nil,
+                         body: "<p>首段 &amp; &lt;code&gt;</p>\n<p><strong>末段</strong><img src=\"https://example.org/image\"></p>")
+        assert(rich.matchesPastedText("首段 & <code>\n\n末段\u{fffc}"))
+        assert(!rich.matchesPastedText("首段 & <code>"))
         assert(existing.matchesTitle(role: "AXTextArea", label: "", value: "原题"))
         assert(!existing.matchesTitle(role: "AXTextArea", label: "", value: "其他稿件"))
         assert(!existing.matchesTitle(role: "AXStaticText", label: "标题", value: "原题"))

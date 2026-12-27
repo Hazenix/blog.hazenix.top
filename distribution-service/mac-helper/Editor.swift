@@ -91,7 +91,9 @@ private struct Fields {
             let length = body.attribute("AXNumberOfCharacters") as? Int
             return draft.matchesMarkdown(text, length: length, readRange: body.text(in:)) ? draft.body : nil
         }
-        guard draft.matchesSavedBody(expected ?? text, text) else { return nil }
+        if let expected {
+            guard draft.matchesSavedBody(expected, text) else { return nil }
+        } else if !draft.matchesPastedText(text) { return nil }
         return text
     }
 
@@ -158,7 +160,7 @@ final class Editor {
     }
 
     private func paste(_ content: String, into key: KeyPath<Fields, AXUIElement>, original: String,
-                       on document: AXUIElement, for draft: Draft, active: () -> Bool) -> Bool {
+                       on document: AXUIElement, for draft: Draft, active: () -> Bool, didPaste: () -> Void) -> Bool {
         func focused(_ field: AXUIElement) -> Bool {
             guard active(), let focused = app?.element("AXFocusedUIElement") else { return false }
             return CFEqual(focused, field)
@@ -201,6 +203,7 @@ final class Editor {
             log.error("Editor selection, focus or clipboard changed before paste")
             return false
         }
+        didPaste()
         // 派发按键不代表内容已插入，不能把仍被选中的旧正文当作本次保存结果。
         return wait(5, {
             guard active(), let updated = Fields(document, draft, verifying: true),
@@ -314,7 +317,6 @@ final class Editor {
             if editor == nil, let candidate = current(draft), !CFEqual(start, candidate) { editor = candidate }
             guard let document = editor, active(), let fields = Fields(document, draft) else { return nil }
             if draft.remoteId != nil && fields.title.text.isEmpty { return nil }
-            if draft.platform == .weixin && draft.remoteId == nil && document.url.flatMap(draft.id) != nil { return nil }
             return fields
         }
         guard let document = editor, let fields = baseline, active() else {
@@ -329,13 +331,16 @@ final class Editor {
             return Receipt(draft, "failed", reason: .existing)
         }
         let started = Date()
+        func didPaste() { target.didPaste = true }
         if originalTitle != draft.title {
-            guard paste(draft.title, into: \.title, original: originalTitle, on: document, for: draft, active: active) else {
+            guard paste(draft.title, into: \.title, original: originalTitle, on: document, for: draft,
+                        active: active, didPaste: didPaste) else {
                 log.error("Could not confirm the title")
                 return target.pending(.title)
             }
         }
-        guard paste(draft.body, into: \.body, original: originalBody, on: document, for: draft, active: active) else {
+        guard paste(draft.body, into: \.body, original: originalBody, on: document, for: draft,
+                    active: active, didPaste: didPaste) else {
             log.error("Could not paste the body")
             return target.pending(.body)
         }
