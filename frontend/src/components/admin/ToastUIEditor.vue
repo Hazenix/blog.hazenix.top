@@ -16,7 +16,7 @@
             <el-radio-button value="live">即时编辑</el-radio-button>
             <el-radio-button value="source">Markdown 源码</el-radio-button>
           </el-radio-group>
-          <el-button text :icon="FullScreen" @click="toggleFullscreen">
+          <el-button text class="fullscreen-toggle" :icon="FullScreen" @click="toggleFullscreen">
             {{ isFullscreen ? '退出全屏' : '全屏' }}
           </el-button>
         </div>
@@ -47,15 +47,9 @@
               </el-select>
             </div>
 
-            <!-- 状态 -->
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                发布状态
-              </label>
-              <el-select v-model="form.status" class="w-full" size="small">
-                <el-option label="草稿" value="2" />
-                <el-option label="已发布" value="0" />
-              </el-select>
+            <div v-if="article" class="flex items-center justify-between text-sm">
+              当前状态
+              <el-tag :type="isPublished ? 'success' : 'warning'">{{ isPublished ? '已发布' : '草稿' }}</el-tag>
             </div>
 
             <!-- 标签 -->
@@ -372,7 +366,6 @@ const form = reactive({
   title: '',
   summary: '',
   content: '',
-  status: '2',
   categoryId: '',
   tagIds: [],
   coverImage: '',
@@ -468,7 +461,6 @@ const initForm = () => {
       title: props.article.title || '',
       summary: props.article.summary || '',
       content: props.article.content || '',
-      status: String(props.article.status ?? '2'),
       categoryId: props.article.categoryId || props.article.category?.id || '',
       tagIds: tagIds,
       coverImage: props.article.coverImage || '',
@@ -486,7 +478,6 @@ const initForm = () => {
       title: '',
       summary: '',
       content: '',
-      status: '2',
       categoryId: '',
       tagIds: [],
       coverImage: '',
@@ -514,7 +505,10 @@ const initEditor = () => {
     language: 'zh-CN',
     placeholder: '从这里开始写，输入 # 和空格创建标题',
     usageStatistics: false,
-    plugins: [articleLiveEditing],
+    plugins: [[articleLiveEditing, { onUnavailable: () => {
+      mode.value = 'source'
+      ElMessage.warning('即时排版不可用，已切换到 Markdown 源码')
+    } }]],
     toolbarItems: [
       ['heading', 'bold', 'italic', 'strike'],
       ['hr', 'quote'],
@@ -562,13 +556,22 @@ const handleImageUpload = (response) => {
 // 处理编辑器中的图片上传（粘贴/拖拽触发）
 const handleEditorImageUpload = async (blob, callback) => {
   if (!beforeImageUpload(blob)) return
+  // 异步上传结束时，用户可能已经移动光标甚至全选了正文。
+  const selection = editor.value.getSelection()
+  const previous = form.content
   pendingFiles.value++
   try {
     const filename = blob.name || 'image.png'
     const response = await adminApi.uploadImage(blob, filename)
     const url = getUrlFromResponse(response.data)
     if (!isSuccess(response) || !url) throw new Error(response.msg || '上传失败')
-    if (editor.value) callback(url, filename)
+    if (!editor.value) return
+    if (previous !== form.content) {
+      ElMessage.warning('上传期间正文已修改，图片未插入，请重新选择图片')
+      return
+    }
+    editor.value.setSelection(...selection)
+    callback(url, filename)
   } catch (error) {
     ElMessage.error('图片上传失败：' + error.message)
   } finally {
@@ -838,7 +841,7 @@ onBeforeUnmount(() => {
   padding: 24px max(20px, (100% - 760px) / 2) 25vh;
   font: 15px/1.8 ui-monospace, monospace;
 }
-.article-body.live-mode :deep(.ProseMirror) {
+.article-body.live-mode :deep(.live-markdown) {
   font: 16px/1.85 system-ui, sans-serif;
 }
 .article-actions {
@@ -849,6 +852,9 @@ onBeforeUnmount(() => {
   padding: 12px;
 }
 .article-actions .el-button { margin: 0; }
+.dark .fullscreen-toggle:not(:hover) { color: #e5e7eb; }
+.fullscreen-mode :is(.writing-panel, .article-actions) { border-radius: 0; }
+.fullscreen-mode .article-actions { border-top: 1px solid #8795a533; }
 .fullscreen-mode {
   position: fixed;
   inset: 0;
@@ -874,7 +880,7 @@ onBeforeUnmount(() => {
 
 <style>
 .article-body .md-preview { display: none; }
-.live-mode .ProseMirror {
+.live-mode .live-markdown {
   & > div:not(.ProseMirror-focused > .editing-line) {
     & .md-preview { display: inline-block; max-width: 100%; overflow-x: auto; vertical-align: middle; cursor: text; }
     & .md-preview img { max-width: 100%; max-height: 50vh; border-radius: 6px; }
@@ -904,7 +910,13 @@ onBeforeUnmount(() => {
   & .toastui-editor-md-heading1 { font-size: 2em; }
   & .toastui-editor-md-heading2 { font-size: 1.6em; }
   & .toastui-editor-md-heading3 { font-size: 1.3em; }
-  & .toastui-editor-md-heading { line-height: 1.45; }
+  & .toastui-editor-md-heading { line-height: 1.5; }
+  & > div:has(.toastui-editor-md-heading) { padding-bottom: 6px; }
+  & .toastui-editor-md-code-block-line-background.start { border-radius: 6px 6px 0 0; padding-top: 8px; }
+  & .toastui-editor-md-code-block-line-background:not(:has(+ .toastui-editor-md-code-block-line-background)) {
+    padding-bottom: 10px;
+    border-radius: 0 0 6px 6px;
+  }
   & .toastui-editor-md-code { padding: 2px 4px; border-radius: 4px; }
   & .toastui-editor-md-code-block-line-background {
     padding: 0 16px;

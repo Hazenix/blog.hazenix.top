@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import { isSuccess } from '@/utils/helpers'
 
 // 管理端API基础路径
 const ADMIN_BASE_URL = '/admin'
@@ -74,8 +75,12 @@ export const adminApi = {
   },
 
   // 获取文章详情
-  getArticle(id) {
-    return request.get(`${ADMIN_BASE_URL}/articles/${id}`)
+  async getArticle(id) {
+    const response = await request.get(`${ADMIN_BASE_URL}/articles/${id}`)
+    if (!isSuccess(response) || String(response.data?.id) !== String(id)) {
+      throw new Error('获取文章详情失败')
+    }
+    return response
   },
 
   // 创建文章

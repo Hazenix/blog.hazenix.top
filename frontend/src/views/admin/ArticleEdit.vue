@@ -20,7 +20,6 @@ import { adminApi } from '@/api/admin'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import ToastUIEditor from '@/components/admin/ToastUIEditor.vue'
 import { ElMessage } from 'element-plus'
-import { isSuccess } from '@/utils/helpers'
 
 const route = useRoute()
 const router = useRouter()
@@ -33,7 +32,6 @@ const backToList = () => router.push('/admin/articles')
 onMounted(async () => {
   try {
     const response = await adminApi.getArticle(route.params.id)
-    if (!isSuccess(response) || !response.data?.id) throw new Error('获取文章详情失败')
     article.value = response.data
   } catch {
     ElMessage.error('获取文章详情失败')

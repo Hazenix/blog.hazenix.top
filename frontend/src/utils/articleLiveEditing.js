@@ -78,11 +78,12 @@ function formatDocument(doc, root, Decoration) {
 }
 
 // 行号和列号从 1 开始。表格跨行，光标进入任一单元格时展开整个表格。
-export function articleLiveEditing({ instance, pmState: { Plugin }, pmView: { Decoration, DecorationSet } }) {
+export function articleLiveEditing({ instance, pmState: { Plugin }, pmView: { Decoration, DecorationSet } }, { onUnavailable }) {
   let previousDoc, formatted
   let loading = true
   instance.on('load', () => {
     loading = false
+    if (!instance.toastMark?.getRootNode) onUnavailable()
     // 单栏不生成第二份预览 DOM，也不向隐藏的面板同步滚动。
     instance.off('updatePreview')
     instance.exec('toggleScrollSync', { active: false })
@@ -95,7 +96,10 @@ export function articleLiveEditing({ instance, pmState: { Plugin }, pmView: { De
         return true
       },
       props: {
-        attributes: { role: 'textbox', 'aria-label': '文章正文', 'aria-multiline': 'true' },
+        attributes: () => ({
+          role: 'textbox', 'aria-label': '文章正文', 'aria-multiline': 'true',
+          class: instance.toastMark?.getRootNode ? 'live-markdown' : ''
+        }),
         handleDOMEvents: {
           mousedown(view, event) {
             const target = event.target.closest('[data-line]')
@@ -108,7 +112,10 @@ export function articleLiveEditing({ instance, pmState: { Plugin }, pmView: { De
         },
         decorations({ doc, selection }) {
           if (previousDoc !== doc) {
-            formatted = formatDocument(doc, instance.toastMark.getRootNode(), Decoration)
+            // ToastMark 是编辑器内部解析器，升级后缺失时仍可使用源码编辑。
+            const root = instance.toastMark?.getRootNode?.()
+            if (!root) return DecorationSet.empty
+            formatted = formatDocument(doc, root, Decoration)
             previousDoc = doc
           }
           const { from, to } = selection

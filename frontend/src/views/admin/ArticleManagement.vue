@@ -213,7 +213,6 @@ import { Plus, Search, Refresh } from '@element-plus/icons-vue'
 import { adminApi } from '@/api/admin'
 import ToastUIEditor from '@/components/admin/ToastUIEditor.vue'
 import DistributionDialog from '@/components/admin/DistributionDialog.vue'
-import { isSuccess } from '@/utils/helpers'
 import { useArticleAdminActions } from '@/composables/useArticleAdminActions'
 
 
@@ -350,7 +349,6 @@ const handleEdit = async (article) => {
     loadingArticle.value = true
     // 获取完整的文章详情（包含content等字段）
     const response = await adminApi.getArticle(article.id)
-    if (!isSuccess(response) || !response.data?.id) throw new Error('获取文章详情失败')
     currentArticle.value = response.data
     dialogVisible.value = true
   } catch (error) {
