@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { prepareArticle } from '../src/content.mjs'
-import { draftFailure } from '../src/draft-result.mjs'
+import { checkDraftResult, draftFailure } from '../src/draft-result.mjs'
 import { keepExternalLinkText } from '../src/wechat-links.mjs'
 import { createRuntime, matchesHeaderRule } from '../src/runtime.mjs'
 import { CSDNAdapter } from '../.upstream/packages/core/src/adapters/platforms/csdn.ts'
+import { ZhihuAdapter } from '../.upstream/packages/core/src/adapters/platforms/zhihu.ts'
+import { AliyunAdapter } from '../.upstream/packages/core/src/adapters/platforms/aliyun.ts'
 import { setLoggerConfig } from '../.upstream/packages/core/src/lib/logger.ts'
 
 setLoggerConfig({ enabled: false })
@@ -93,6 +95,34 @@ test('转存失败保留可访问的原图并提示，不能跳过下载校验�
   await assert.rejects(prepareArticle({ markdown }, adapter, 'weixin'), /JSON/)
   await assert.rejects(prepareArticle({ markdown: '![图](https://127.0.0.1/image.png)' }, adapter, 'csdn'), /内网/)
   await assert.rejects(prepareArticle({ markdown: '![图](' + pixel + ')' }, adapter, 'csdn'), /JSON/)
+})
+
+test('知乎和阿里云跳过失效封面，仍能保存完整正文并确认稿号', async t => {
+  const download = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }))
+  const cover = 'https://93.184.216.34/missing.png'
+  for (const adapter of [new ZhihuAdapter(), new AliyunAdapter()]) {
+    const upload = t.mock.fn()
+    adapter.uploadImage = adapter.uploadImageByUrl = upload
+    let saved
+    await adapter.init({ async fetch(url, options) {
+      if (url.endsWith('/my/user/getUser')) return Response.json({ success: true, data: { uccId: 'demo' } })
+      if (url.endsWith('/article/new')) return new Response('GLOBAL_CONFIG = {"csrf_key":"field","csrf_val":"sample"};')
+      if (url.endsWith('/api/articles/drafts')) return Response.json({ id: '123' })
+      assert.match(url, /\/articles\/123\/draft$|\/articleDraft\/putDraft\?/)
+      saved = JSON.parse(options.body)
+      return Response.json({ success: true, data: { aid: 123 } })
+    } })
+    const input = { title: '模拟', markdown: '正文开始\n\n正文结束', cover }
+    const { article, coverStatus } = await prepareArticle(input, adapter, adapter.meta.id)
+    const result = await adapter.publish(article, { draftOnly: true })
+    assert.equal(download.mock.callCount(), 0)
+    assert.equal(upload.mock.callCount(), 0)
+    assert.equal(coverStatus, 'unsupported')
+    assert.match(saved.content, /正文开始[\s\S]*正文结束/)
+    assert.ok(!JSON.stringify(saved).includes(cover))
+    assert.equal(result.postId, '123')
+    assert.equal(checkDraftResult(result, '123', coverStatus), null)
+  }
 })
 
 test('封面失败单独记录，正文仍可创建草稿', async () => {

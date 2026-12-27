@@ -11,7 +11,6 @@ struct HelperStatus: Encodable {
 // 公众号登录和文章阅读共用域名，只有图文编辑页可以写入。
 private struct WeixinEditor {
     let id: String?
-    var address: URLComponents
 
     init?(_ url: URL) {
         guard url.absoluteString.hasPrefix("https://mp.weixin.qq.com/cgi-bin/appmsg?"),
@@ -26,7 +25,6 @@ private struct WeixinEditor {
               template == ["media/appmsg_edit"] || template == ["media/appmsg_edit_v2"],
               ids.isEmpty || (ids.count == 1 && Draft.validId(ids[0])) else { return nil }
         self.id = ids.first
-        self.address = address
     }
 }
 
@@ -58,19 +56,15 @@ struct Draft: Codable {
         }
     }
 
-    func isWeixinHome(_ url: URL) -> Bool {
-        platform == .weixin && url.absoluteString.hasPrefix("https://mp.weixin.qq.com/") &&
-            ["/", "/cgi-bin/home"].contains(url.path)
-    }
-
-    // 仅在微信刚打开的新建页中替换稿件编号。站点的临时参数不写日志、不传回博客。
-    func weixinUpdateURL(from url: URL) -> URL? {
-        guard platform == .weixin, let remoteId, Self.validId(remoteId),
-              let blank = WeixinEditor(url), blank.id == nil else { return nil }
-        var address = blank.address
-        address.queryItems?.removeAll { $0.name == "isNew" }
-        address.queryItems?.append(URLQueryItem(name: "appmsgid", value: remoteId))
-        return address.url
+    // 首页「文章」是静态文字，AXPress 成功也可能不跳转。仅在同站编辑页沿用首页临时参数。
+    func weixinEditorURL(from home: URL) -> URL? {
+        guard platform == .weixin, home.absoluteString.hasPrefix("https://mp.weixin.qq.com/cgi-bin/home?"),
+              let items = URLComponents(url: home, resolvingAgainstBaseURL: false)?.queryItems,
+              remoteId.map(Self.validId) ?? true else { return nil }
+        let tokens = items.filter { $0.name == "token" }
+        guard tokens.count == 1, let token = tokens[0].value, Self.validId(token) else { return nil }
+        let target = remoteId.map { "appmsgid=\($0)" } ?? "isNew=1"
+        return URL(string: "https://mp.weixin.qq.com/cgi-bin/appmsg?t=media/appmsg_edit_v2&action=edit&type=77&\(target)&token=\(token)&lang=zh_CN")
     }
 
     // 阿里云加载完成后会在新建和编辑地址上追加 #/，其他片段仍不允许。
@@ -156,6 +150,43 @@ struct Draft: Codable {
         return matches.count == 1 ? matches.first : nil
     }
 
+    func isBlankField(_ value: String) -> Bool {
+        value.isEmpty || (platform == .weixin && value.allSatisfy(\.isWhitespace))
+    }
+
+    private static let weixinTitlePrompt = "请在这里输入标题\n"
+
+    func isBlankTitle(_ value: String) -> Bool {
+        isBlankField(value) || (platform == .weixin && value == Self.weixinTitlePrompt)
+    }
+
+    // 微信将两个占位提示和段尾换行一并暴露为 AXValue。只认成对的完整提示。
+    func isBlankEditor(title: String, body: String) -> Bool {
+        if platform == .weixin && title == Self.weixinTitlePrompt && body == "从这里开始写正文\n" { return true }
+        return isBlankField(title) && body.allSatisfy(\.isWhitespace)
+    }
+
+    func hasTitle(_ value: String) -> Bool {
+        value == title || (platform == .weixin && value == title + "\n")
+    }
+
+    func canRecheckUpdate(at url: URL, previous: String, loaded: String) -> Bool {
+        platform == .aliyun && remoteId != nil && accepts(url) && previous != body &&
+            !previous.isEmpty && loaded == previous
+    }
+
+    // 编辑器重建后也要拒绝多余的文本区和相互矛盾的提示。
+    func acceptsFieldPair(titles: [String], bodies: [String]) -> Bool {
+        guard titles.count == 1, bodies.count == 1 else { return false }
+        let hint = titles[0]
+        return (hint.isEmpty || hint == title || matchesTitle(role: "AXTextArea", label: hint, value: "")) &&
+            ["", "正文", "请输入正文", "从这里开始写正文"].contains(bodies[0])
+    }
+
+    func canUseBlankTitle(hasBodyHint: Bool, label: String, value: String) -> Bool {
+        platform == .zhihu && remoteId == nil && hasBodyHint && label.isEmpty && value.isEmpty
+    }
+
     // 已填写的标题框在辅助功能树中可能只给出实际标题，不再显示 placeholder。
     func matchesTitle(role: String, label: @autoclosure () -> String, value: @autoclosure () -> String,
                       verifying: Bool = false) -> Bool {
@@ -163,7 +194,7 @@ struct Draft: Codable {
         let hint = label()
         if platform == .weixin {
             return ["标题", "请在这里输入标题", "请输入标题", "请填写标题"].contains(hint) ||
-                ((verifying || remoteId != nil) && value() == title)
+                ((verifying || remoteId != nil) && hasTitle(value()))
         }
         if hint == "标题" || hint.hasPrefix(platform == .zhihu ? "请输入标题" : "请填写标题") { return true }
         guard remoteId != nil || verifying else { return false }

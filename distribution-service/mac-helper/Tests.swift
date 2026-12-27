@@ -25,11 +25,21 @@ struct Tests {
         let home = URL(string: "https://mp.weixin.qq.com/cgi-bin/home?t=home/index")!
         let route = "https://mp.weixin.qq.com/cgi-bin/appmsg?t=media/appmsg_edit_v2&action=edit&type=77"
         let blank = URL(string: route + "&isNew=1&lang=zh_CN")!
-        assert(weixin.isWeixinHome(home) && !weixin.accepts(home))
+        assert(weixin.weixinEditorURL(from: home) == nil && !weixin.accepts(home))
+        let signedIn = URL(string: home.absoluteString + "&token=123&action=send&appmsgid=999")!
+        let create = weixin.weixinEditorURL(from: signedIn)!
+        assert(weixin.accepts(create) && weixin.id(create) == nil && create.absoluteString.contains("isNew=1"))
+        assert(!create.absoluteString.contains("send") && !create.absoluteString.contains("999"))
+        assert(newDraft.weixinEditorURL(from: signedIn) == nil)
+        for url in [signedIn.absoluteString + "&token=234", home.absoluteString + "&token=ab",
+                    signedIn.absoluteString.replacingOccurrences(of: "qq.com", with: "qq.com.example.org"),
+                    signedIn.absoluteString.replacingOccurrences(of: "https:", with: "http:")] {
+            assert(weixin.weixinEditorURL(from: URL(string: url)!) == nil)
+        }
         assert(weixin.accepts(blank) && weixin.id(blank) == nil && !wxUpdate.accepts(blank))
-        let edited = wxUpdate.weixinUpdateURL(from: blank)!
+        let edited = wxUpdate.weixinEditorURL(from: signedIn)!
         assert(wxUpdate.accepts(edited) && weixin.id(edited) == id && !edited.absoluteString.contains("isNew"))
-        assert(wxUpdate.weixinUpdateURL(from: edited) == nil)
+        assert(wxUpdate.weixinEditorURL(from: edited) == nil)
         assert(weixin.isSignIn(URL(string: "https://mp.weixin.qq.com/cgi-bin/loginpage")!))
         assert(!weixin.isSignIn(home) && !weixin.isSignIn(blank))
         for invalid in [route.replacingOccurrences(of: "qq.com", with: "qq.com.example.org"),
@@ -40,11 +50,24 @@ struct Tests {
                         route + "&action=send", route + "&appmsgid=1&appmsgid=2", route + "&appmsgid=x",
                         "https://mp.weixin.qq.com/s/article", "https://mp.weixin.qq.com/cgi-bin/loginpage"] {
             let url = URL(string: invalid)!
-            assert(!weixin.accepts(url) && wxUpdate.weixinUpdateURL(from: url) == nil && weixin.id(url) == nil)
+            assert(!weixin.accepts(url) && wxUpdate.weixinEditorURL(from: url) == nil && weixin.id(url) == nil)
         }
         assert(!wxUpdate.accepts(URL(string: route + "&appmsgid=123")!))
         assert(weixin.matchesTitle(role: "AXTextArea", label: "请在这里输入标题", value: ""))
         assert(!weixin.matchesTitle(role: "AXTextField", label: "请输入作者", value: ""))
+        assert(weixin.isBlankField("\n"))
+        assert(!weixin.isBlankField("旧稿\n"))
+        assert(!weixin.isBlankField("\u{fffc}"))
+        assert(!newDraft.isBlankField("\n"))
+        assert(weixin.isBlankTitle("请在这里输入标题\n"))
+        assert(!weixin.isBlankTitle("请在这里输入标题示例\n"))
+        assert(!newDraft.isBlankTitle("请在这里输入标题\n"))
+        assert(weixin.hasTitle("文章\n"))
+        assert(!weixin.hasTitle("文章 \n") && !newDraft.hasTitle("文章\n"))
+        assert(weixin.isBlankEditor(title: "请在这里输入标题\n", body: "从这里开始写正文\n"))
+        assert(!weixin.isBlankEditor(title: "旧稿", body: "从这里开始写正文\n"))
+        assert(!weixin.isBlankEditor(title: "请在这里输入标题\n", body: "从这里开始写正文\n旧稿"))
+        assert(!newDraft.isBlankEditor(title: "请在这里输入标题\n", body: "从这里开始写正文\n"))
         assert(weixin.matchesSave(role: "AXButton", label: "保存为草稿"))
         assert(!weixin.matchesSave(role: "AXButton", label: "保存并发表"))
         assert(!weixin.matchesSave(role: "AXButton", label: "群发"))
@@ -62,6 +85,9 @@ struct Tests {
         assert(update.editor.absoluteString == "https://developer.aliyun.com/article/new?edit=\(id)")
         assert(update.accepts(update.editor))
         let aliyun = Draft(taskId: UUID(), platform: .aliyun, title: "文章", remoteId: nil, body: "内容")
+        assert(aliyun.matchesSave(role: "AXButton", label: "存为草稿"))
+        assert(!aliyun.matchesSave(role: "AXLink", label: "存为草稿"))
+        assert(!aliyun.matchesSave(role: "AXButton", label: "发布"))
         assert(aliyun.matchesSavedBody("标题\n    code\n\n\n\n", "标题\n    code"))
         assert(!aliyun.matchesSavedBody("标题\n    code\n", "标题\ncode"))
         assert(!aliyun.matchesSavedBody("第一行\n第二行", "第一行"))
@@ -97,6 +123,11 @@ struct Tests {
         assert(update.savedDraftIndex([["文章", recent]], since: start, now: start.addingTimeInterval(15)) == nil)
         assert(newDraft.savedDraftIndex([["文章", recent]], since: start, now: start.addingTimeInterval(15)) == nil)
         let routed = URL(string: update.editor.absoluteString + "#/")!
+        assert(update.canRecheckUpdate(at: routed, previous: "旧稿", loaded: "旧稿"))
+        assert(!update.canRecheckUpdate(at: routed, previous: "旧稿", loaded: "其他内容"))
+        assert(!update.canRecheckUpdate(at: aliyun.editor, previous: "旧稿", loaded: "旧稿"))
+        assert(!aliyun.canRecheckUpdate(at: routed, previous: "旧稿", loaded: "旧稿"))
+        assert(!update.canRecheckUpdate(at: routed, previous: "", loaded: ""))
         assert(aliyun.accepts(URL(string: aliyun.editor.absoluteString + "#/")!))
         assert(aliyun.id(routed) == id && update.accepts(routed))
         var target = EditorTarget(aliyun)
@@ -147,6 +178,24 @@ struct Tests {
         assert(!existing.matchesTitle(role: "AXTextArea", label: "", value: "其他稿件"))
         assert(!existing.matchesTitle(role: "AXStaticText", label: "标题", value: "原题"))
         assert(!newDraft.matchesTitle(role: "AXTextArea", label: "", value: "文章"))
+        assert(newDraft.canUseBlankTitle(hasBodyHint: true, label: "", value: ""))
+        assert(!newDraft.canUseBlankTitle(hasBodyHint: false, label: "", value: ""))
+        assert(!newDraft.canUseBlankTitle(hasBodyHint: true, label: "摘要", value: ""))
+        assert(!newDraft.canUseBlankTitle(hasBodyHint: true, label: "", value: "其他稿件"))
+        assert(!existing.canUseBlankTitle(hasBodyHint: true, label: "", value: ""))
+        assert(!weixin.canUseBlankTitle(hasBodyHint: true, label: "", value: ""))
+        for draft in [newDraft, weixin] {
+            assert(draft.acceptsFieldPair(titles: [""], bodies: [""]))
+            assert(!draft.acceptsFieldPair(titles: [""], bodies: []))
+            assert(!draft.acceptsFieldPair(titles: ["请输入标题"], bodies: ["", ""]))
+            assert(!draft.acceptsFieldPair(titles: ["", ""], bodies: [""]))
+            assert(!draft.acceptsFieldPair(titles: ["请输入摘要"], bodies: [""]))
+            assert(!draft.acceptsFieldPair(titles: [""], bodies: ["作者"]))
+            assert(!draft.acceptsFieldPair(titles: [""], bodies: ["评论"]))
+            assert(!draft.acceptsFieldPair(titles: [""], bodies: ["评论正文"]))
+            assert(!draft.acceptsFieldPair(titles: ["评论标题"], bodies: [""]))
+            assert(draft.acceptsFieldPair(titles: ["标题"], bodies: ["请输入正文"]))
+        }
         assert(newDraft.matchesTitle(role: "AXTextArea", label: "", value: "文章", verifying: true))
         assert(newDraft.matchesTitle(role: "AXTextArea", label: "请输入标题（最多 100 个字）", value: ""))
         assert(update.matchesTitle(role: "AXTextField", label: "请填写标题", value: ""))
