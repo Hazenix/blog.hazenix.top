@@ -42,6 +42,7 @@ function formatDocument(doc, root, Decoration) {
     const [[line, column], [lastLine, end]] = node.sourcepos
     const from = starts[line] + column - 1
     const to = starts[lastLine] + end
+    if (node.type === 'image' && from <= tables.at(-1)?.to) continue
     if (['strong', 'emph', 'strike', 'link', 'code', 'image'].includes(node.type)) {
       inline.push({ from, to })
     }

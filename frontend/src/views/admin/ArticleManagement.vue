@@ -184,7 +184,9 @@
     <el-dialog
       v-model="dialogVisible"
       :title="dialogTitle"
-      width="90%"
+      width="94%"
+      top="4vh"
+      :close-on-press-escape="false"
       :close-on-click-modal="false"
       @close="handleDialogClose"
     >
@@ -192,7 +194,8 @@
         <ToastUIEditor
           v-if="dialogVisible && !loadingArticle"
           :article="currentArticle"
-          @save="handleSave"
+          :submit="submitArticle"
+          @saved="handleSaved"
           @cancel="handleDialogClose"
         />
       </div>
@@ -210,6 +213,7 @@ import { Plus, Search, Refresh } from '@element-plus/icons-vue'
 import { adminApi } from '@/api/admin'
 import ToastUIEditor from '@/components/admin/ToastUIEditor.vue'
 import DistributionDialog from '@/components/admin/DistributionDialog.vue'
+import { isSuccess } from '@/utils/helpers'
 import { useArticleAdminActions } from '@/composables/useArticleAdminActions'
 
 
@@ -346,6 +350,7 @@ const handleEdit = async (article) => {
     loadingArticle.value = true
     // 获取完整的文章详情（包含content等字段）
     const response = await adminApi.getArticle(article.id)
+    if (!isSuccess(response) || !response.data?.id) throw new Error('获取文章详情失败')
     currentArticle.value = response.data
     dialogVisible.value = true
   } catch (error) {
@@ -362,34 +367,13 @@ const handleView = (article) => {
   router.push(`/admin/articles/${article.id}`)
 }
 
-// 保存文章
-const handleSave = async (articleData) => {
-  try {
-    // 确保isTop字段存在（0=不置顶，1=置顶）
-    if (articleData.isTop === undefined || articleData.isTop === null) {
-      articleData.isTop = 0
-    } else {
-      // 确保isTop是数字类型
-      articleData.isTop = articleData.isTop === true || articleData.isTop === 1 ? 1 : 0
-    }
-    
-    console.log('准备保存文章数据:', articleData)
-    
-    if (currentArticle.value) {
-      // 更新文章
-      await adminApi.updateArticle(currentArticle.value.id, articleData)
-      ElMessage.success('更新成功')
-    } else {
-      // 创建文章
-      await adminApi.createArticle(articleData)
-      ElMessage.success('创建成功')
-    }
-    dialogVisible.value = false
-    loadArticles()
-  } catch (error) {
-    console.error('保存文章失败:', error)
-    ElMessage.error('保存失败')
-  }
+const submitArticle = (data) => currentArticle.value
+  ? adminApi.updateArticle(currentArticle.value.id, data)
+  : adminApi.createArticle(data)
+
+const handleSaved = () => {
+  dialogVisible.value = false
+  loadArticles()
 }
 
 // 关闭对话框

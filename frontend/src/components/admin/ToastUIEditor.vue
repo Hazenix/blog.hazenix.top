@@ -1,6 +1,6 @@
 <template>
   <div class="toast-ui-editor-container" :class="{ 'fullscreen-mode': isFullscreen }">
-    <div class="article-layout">
+    <div class="article-layout" :inert="saving">
       <div class="writing-panel bg-white dark:bg-gray-800 rounded-lg shadow-sm">
         <el-input
           v-show="!isFullscreen"
@@ -23,17 +23,10 @@
         <div ref="editorRef" class="article-body" :class="{ 'live-mode': mode === 'live', 'toastui-editor-dark': theme.isDark }"></div>
 
         <div v-show="!isFullscreen" class="px-4 py-2 border-t dark:border-gray-700">
-          <el-button link type="primary" @click="triggerFileUpload">导入 Markdown</el-button>
-          <el-button link type="primary" @click="folderInputRef?.click()">导入含图片的文件夹</el-button>
-            <!-- 隐藏的文件输入 -->
-            <input
-              ref="fileInputRef"
-              type="file"
-              accept=".md,.markdown,.txt"
-              style="display: none"
-              @change="handleFileImport"
-            />
-            <input ref="folderInputRef" type="file" webkitdirectory multiple style="display: none" @change="handleFolderImport" />
+          <el-button link type="primary" :disabled="pendingFiles > 0" @click="fileInputRef?.click()">导入 Markdown</el-button>
+          <el-button link type="primary" :disabled="pendingFiles > 0" @click="folderInputRef?.click()">导入含图片的文件夹</el-button>
+          <input ref="fileInputRef" type="file" accept=".md,.markdown,.txt" hidden @change="importMarkdown($event)" />
+          <input ref="folderInputRef" type="file" webkitdirectory multiple hidden @change="importMarkdown($event, true)" />
         </div>
       </div>
 
@@ -208,15 +201,15 @@
     <!-- 操作按钮 -->
     <div class="article-actions bg-white dark:bg-gray-800 rounded-lg shadow-sm">
         <div class="flex flex-wrap gap-2 justify-end">
-          <el-button @click="$emit('cancel')" :size="isFullscreen ? 'default' : 'large'">
+          <el-button :disabled="saving" @click="$emit('cancel')" :size="isFullscreen ? 'default' : 'large'">
             <el-icon class="mr-2"><Close /></el-icon>
             取消
           </el-button>
-          <el-button @click="handleSaveDraft" :loading="saving" :size="isFullscreen ? 'default' : 'large'">
+          <el-button @click="saveArticle('2')" :disabled="pendingFiles > 0" :loading="saving" :size="isFullscreen ? 'default' : 'large'">
             <el-icon class="mr-2"><FolderOpened /></el-icon>
             保存草稿
           </el-button>
-          <el-button @click="handlePublish" type="primary" :loading="saving" :size="isFullscreen ? 'default' : 'large'">
+          <el-button @click="saveArticle('0')" type="primary" :disabled="pendingFiles > 0" :loading="saving" :size="isFullscreen ? 'default' : 'large'">
             <el-icon class="mr-2"><Promotion /></el-icon>
             {{ isPublished ? '更新文章' : '发布文章' }}
           </el-button>
@@ -325,6 +318,8 @@
 import { ref, shallowRef, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Upload, FullScreen, Setting, Search, Close, FolderOpened, Promotion } from '@element-plus/icons-vue'
+import { isSuccess, getUrlFromResponse } from '@/utils/helpers'
+import { buildApiURL } from '@/utils/apiConfig'
 import { getToken } from '@/utils/auth'
 import { adminApi } from '@/api/admin'
 import { articleLiveEditing } from '@/utils/articleLiveEditing'
@@ -333,10 +328,11 @@ import Editor from '@toast-ui/editor'
 import '@toast-ui/editor/dist/i18n/zh-cn'
 import '@toast-ui/editor/dist/theme/toastui-editor-dark.css'
 import '@toast-ui/editor/dist/toastui-editor.css'
-import { batchProcessMarkdownImages, extractImageUrls, extractLocalImageUrls, uploadLocalMarkdownImages } from '@/utils/markdownImageProcessor'
+import { batchProcessMarkdownImages, extractLocalImageUrls, uploadLocalMarkdownImages } from '@/utils/markdownImageProcessor'
 
 // Props
 const props = defineProps({
+  submit: { type: Function, required: true },
   article: {
     type: Object,
     default: null
@@ -344,7 +340,7 @@ const props = defineProps({
 })
 
 // Emits
-const emit = defineEmits(['save', 'cancel'])
+const emit = defineEmits(['saved', 'cancel'])
 
 // 响应式数据
 const editorRef = ref()
@@ -353,6 +349,8 @@ const folderInputRef = ref()
 const editor = shallowRef(null)
 const theme = useThemeStore()
 const saving = ref(false)
+const pendingFiles = ref(0)
+let lineEnding = '\n'
 const aiSlugLoading = ref(false)
 const isFullscreen = ref(false)
 const mode = ref('live')
@@ -418,13 +416,12 @@ const createTagRules = {
 }
 
 // 上传配置
-const uploadUrl = computed(() => import.meta.env.PROD ? '/api/common/upload' : 'http://localhost:9090/common/upload')
+const uploadUrl = buildApiURL('/common/upload')
 const uploadHeaders = computed(() => ({
   'authentication': getToken()
 }))
 
 // 计算属性
-const isEdit = computed(() => !!props.article)
 const isPublished = computed(() => props.article && (props.article.status === 0 || props.article.status === '0'))
 
 // 加载分类列表
@@ -501,6 +498,7 @@ const initForm = () => {
     })
     
   }
+  lineEnding = form.content.includes('\r\n') ? '\r\n' : '\n'
   editor.value?.setMarkdown(form.content, false)
 }
 
@@ -553,8 +551,8 @@ const beforeImageUpload = (file) => {
 
 // 图片上传成功
 const handleImageUpload = (response) => {
-  if (response.code === '200') {
-    form.coverImage = response.data
+  if (isSuccess(response) && getUrlFromResponse(response.data)) {
+    form.coverImage = getUrlFromResponse(response.data)
     ElMessage.success('图片上传成功')
   } else {
     ElMessage.error('图片上传失败')
@@ -563,39 +561,19 @@ const handleImageUpload = (response) => {
 
 // 处理编辑器中的图片上传（粘贴/拖拽触发）
 const handleEditorImageUpload = async (blob, callback) => {
+  if (!beforeImageUpload(blob)) return
+  pendingFiles.value++
   try {
-    // Toast UI Editor addImageBlobHook 传入的 blob，直接发送
-    const file = blob instanceof File ? blob : new File([blob], `image_${Date.now()}.png`, { type: blob.type || 'image/png' })
-
-    const formData = new FormData()
-    formData.append('file', file, file.name || 'image.png')
-
-    const response = await fetch(uploadUrl.value, {
-      method: 'POST',
-      headers: uploadHeaders.value,
-      body: formData
-    })
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`)
-    }
-    const result = await response.json()
-
-    if (result.code === '200') {
-      callback(result.data, file.name)
-      ElMessage.success('图片上传成功')
-    } else {
-      ElMessage.error(result.msg || result.message || '图片上传失败')
-    }
+    const filename = blob.name || 'image.png'
+    const response = await adminApi.uploadImage(blob, filename)
+    const url = getUrlFromResponse(response.data)
+    if (!isSuccess(response) || !url) throw new Error(response.msg || '上传失败')
+    if (editor.value) callback(url, filename)
   } catch (error) {
-    console.error('图片上传失败:', error)
-    ElMessage.error(`图片上传失败：${error.message}`)
+    ElMessage.error('图片上传失败：' + error.message)
+  } finally {
+    pendingFiles.value--
   }
-}
-
-// 触发文件上传
-const triggerFileUpload = () => {
-  fileInputRef.value?.click()
 }
 
 const toggleFullscreen = () => {
@@ -610,130 +588,44 @@ const exitFullscreen = (event) => {
   }
 }
 
-// 处理文件导入
-const handleFileImport = async (event) => {
-  const file = event.target.files[0]
-  if (!file) return
-
-  // 文件类型验证
-  const allowedTypes = ['.md', '.markdown', '.txt']
-  const fileExtension = '.' + file.name.split('.').pop().toLowerCase()
-  
-  if (!allowedTypes.includes(fileExtension)) {
-    ElMessage.error('只支持 .md、.markdown、.txt 格式的文件')
-    return
-  }
-
-  // 文件大小验证 (限制为5MB)
-  const maxSize = 5 * 1024 * 1024 // 5MB
-  if (file.size > maxSize) {
-    ElMessage.error('文件大小不能超过 5MB')
-    return
-  }
-
-  // 读取文件内容
-  const reader = new FileReader()
-  reader.onload = async (e) => {
-    try {
-      const content = e.target.result
-      if (extractLocalImageUrls(content).length > 0) {
-        ElMessage.warning('文档包含本地图片，请选择“导入含图片的文件夹”；当前编辑内容已保留')
-        return
-      }
-      // console.log('文件内容读取成功，长度:', content.length)
-      // console.log('文件内容预览:', content.substring(0, 200) + '...')
-      
-      // 检查是否有图片需要处理
-      const imageUrls = extractImageUrls(content)
-      let processedContent = content
-      
-      if (imageUrls.length > 0) {
-        ElMessage.info(`检测到 ${imageUrls.length} 张图片，开始自动上传处理...`)
-        
-        try {
-          // 处理图片自动上传
-          processedContent = await batchProcessMarkdownImages(content)
-          ElMessage.success('图片自动上传处理完成！')
-        } catch (error) {
-          // console.error('图片处理失败:', error)
-          ElMessage.warning('图片自动上传失败，将使用原始内容')
-          processedContent = content
-        }
-      }
-      
-      // 设置编辑器内容
-      if (editor.value) {
-        try {
-          // 先重置编辑器内容，避免transaction冲突
-          editor.value.reset()
-          // 使用setMarkdown方法设置内容
-          editor.value.setMarkdown(processedContent)
-          form.content = processedContent
-          ElMessage.success('文件导入成功，左右两边都已更新')
-          // console.log('编辑器内容已更新')
-        } catch (error) {
-          // console.error('设置编辑器内容失败:', error)
-          // 如果设置失败，尝试重新初始化编辑器
-          form.content = processedContent
-          nextTick(() => {
-            initEditor()
-          })
-          ElMessage.success('文件已读取，编辑器将重新初始化')
-        }
-      } else {
-        // 如果编辑器还没初始化，先保存内容
-        form.content = processedContent
-        ElMessage.success('文件已读取，编辑器初始化后将自动加载')
-        // console.log('编辑器未初始化，内容已保存')
-      }
-    } catch (error) {
-      // console.error('文件读取失败:', error)
-      ElMessage.error('文件读取失败: ' + error.message)
-    }
-  }
-  
-  reader.onerror = (error) => {
-    // console.error('文件读取错误:', error)
-    ElMessage.error('文件读取失败，请检查文件格式和编码')
-  }
-  
-  // 使用UTF-8编码读取文件
-  try {
-    reader.readAsText(file, 'UTF-8')
-  } catch (error) {
-    // console.error('开始读取文件时出错:', error)
-    ElMessage.error('无法读取文件: ' + error.message)
-  }
-  
-  // 清空文件输入，允许重复选择同一文件
-  event.target.value = ''
-}
-
-const handleFolderImport = async (event) => {
+const importMarkdown = async (event, folder = false) => {
   const files = [...event.target.files]
   event.target.value = ''
-  const markdownFiles = files.filter(file => /\.(md|markdown|txt)$/i.test(file.name))
-  if (markdownFiles.length !== 1) {
-    ElMessage.warning('请选择只包含一篇 Markdown 文档及其图片的文件夹')
+  if (!files.length || pendingFiles.value) return
+  const documents = files.filter(file => /\.(md|markdown|txt)$/i.test(file.name))
+  if (documents.length !== 1) {
+    ElMessage.warning(folder ? '请选择只包含一篇 Markdown 文档及其图片的文件夹' : '只支持 .md、.markdown、.txt 格式的文件')
     return
   }
-  const markdownFile = markdownFiles[0]
-  if (markdownFile.size > 5 * 1024 * 1024) {
+  const [file] = documents
+  if (file.size > 5 * 1024 * 1024) {
     ElMessage.error('文件大小不能超过 5MB')
     return
   }
+
+  const previous = form.content
+  pendingFiles.value++
   try {
-    const content = await markdownFile.text()
-    const withRemoteImages = await batchProcessMarkdownImages(content)
-    const processedContent = await uploadLocalMarkdownImages(withRemoteImages, files, markdownFile)
-    if (editor.value) {
-      editor.value.reset()
-      editor.value.setMarkdown(processedContent)
+    const source = await file.text()
+    if (!folder && extractLocalImageUrls(source).length) {
+      ElMessage.warning('文档包含本地图片，请选择“导入含图片的文件夹”，当前编辑内容已保留')
+      return
     }
-    form.content = processedContent
-    ElMessage.success('Markdown 和本地图片导入成功')
+    let content = await batchProcessMarkdownImages(source)
+    if (folder) content = await uploadLocalMarkdownImages(content, files, file)
+    if (!editor.value) return
+    if (previous !== form.content) {
+      ElMessage.warning('导入期间正文已修改，请重新导入')
+      return
+    }
+    editor.value.setMarkdown(content, false)
+    lineEnding = source.includes('\r\n') ? '\r\n' : '\n'
+    editor.value.moveCursorToStart(false)
+    ElMessage.success('文件导入成功')
   } catch (error) {
-    ElMessage.error(`导入失败：${error.message}；当前编辑内容已保留`)
+    ElMessage.error('导入失败：' + error.message)
+  } finally {
+    pendingFiles.value--
   }
 }
 
@@ -760,18 +652,8 @@ const handleGenerateSlug = async () => {
   }
 }
 
-// 保存草稿
-const handleSaveDraft = async () => {
-  await saveArticle('2')
-}
-
-// 发布文章
-const handlePublish = async () => {
-  await saveArticle('0')
-}
-
-// 保存文章
 const saveArticle = async (status) => {
+  if (saving.value || pendingFiles.value) return
   if (!form.title.trim()) {
     ElMessage.error('请输入文章标题')
     return
@@ -788,20 +670,17 @@ const saveArticle = async (status) => {
 
   saving.value = true
   try {
-    // 确保isTop被正确转换为0或1（0=不置顶，1=置顶）
-    const isTopValue = form.isTop === true || form.isTop === 1 ? 1 : 0
-    
-    const articleData = {
-      ...form,
-      status,
-      isTop: isTopValue
+    // Toast UI 内部统一使用 LF，提交时恢复原文件的换行符。
+    const content = form.content.replace(/\r?\n/g, lineEnding)
+    const response = await props.submit({ ...form, content, status, isTop: form.isTop ? 1 : 0 })
+    if (!isSuccess(response)) {
+      ElMessage.error(response?.msg || '保存失败，请重试')
+      return
     }
-    
-    // console.log('保存文章数据:', articleData)
-    emit('save', articleData)
-  } catch (error) {
-    // console.error('保存文章失败:', error)
-    ElMessage.error('保存失败')
+    ElMessage.success(status === '2' ? '草稿已保存' : '文章已保存')
+    emit('saved')
+  } catch {
+    ElMessage.error('保存失败，请重试')
   } finally {
     saving.value = false
   }
@@ -935,6 +814,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', exitFullscreen, true)
   editor.value?.destroy()
+  editor.value = null
 })
 </script>
 
@@ -962,6 +842,9 @@ onBeforeUnmount(() => {
   font: 16px/1.85 system-ui, sans-serif;
 }
 .article-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 30;
   margin-top: 16px;
   padding: 12px;
 }
@@ -1008,7 +891,11 @@ onBeforeUnmount(() => {
   & .editing-line {
     & .toastui-editor-md-delimiter:not(.toastui-editor-md-heading *, .toastui-editor-md-code-block *, .toastui-editor-md-list-item, :has(.editing-token)),
     & .toastui-editor-md-link:not(.toastui-editor-md-link-desc, :has(.editing-token), :has(.md-prefix)) {
-      display: none;
+      /* 保留浏览器的退格边界，避免连同相邻的 Markdown 结束符一起删除。 */
+      font-size: 0;
+      opacity: 0;
+      padding: 0;
+      letter-spacing: 0;
     }
   }
   & > div:has(.toastui-editor-md-thematic-break):not(.editing-line) {

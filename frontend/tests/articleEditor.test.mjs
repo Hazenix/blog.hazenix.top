@@ -10,25 +10,26 @@ const markdown = [
   '| 名称 | 数量 |', '| --- | --- |', '| 茶 | 2 |', '', '[spacer]', '', '结尾'
 ].join('\n')
 
-async function openEditor(t) {
+async function openEditor(t, { path = '7/edit', content = markdown, onRequest } = {}) {
   const server = await createServer({ server: { host: '127.0.0.1', port: 0 }, define: { 'import.meta.env.VITE_API_BASE_URL': '"/api"' } })
   await server.listen()
-  t.after(() => server.close())
   const origin = server.resolvedUrls.local[0]
   const browser = await puppeteer.launch({ headless: true })
-  t.after(() => browser.close())
+  t.after(async () => { await browser.close(); await server.close() })
   const page = await browser.newPage()
+  page.setDefaultTimeout(10000)
   await page.setViewport({ width: 1440, height: 980 })
   const errors = []
   page.on('pageerror', e => errors.push(e.stack))
   t.after(() => assert.deepEqual(errors, []))
   await page.setRequestInterception(true)
-  const article = { id: 7, title: '测试草稿', categoryId: 1, content: markdown, status: 2 }
+  const article = { id: 7, title: '测试草稿', categoryId: 1, content, status: 2 }
   page.on('request', request => {
     const url = request.url()
     if (!url.startsWith(origin)) return request.abort()
     const path = new URL(url).pathname
     if (!path.startsWith('/api/')) return request.continue()
+    if (onRequest?.(request, path)) return
     const fixtures = {
       '/api/user/user/userinfo': { id: 1, isAdmin: true },
       '/api/admin/articles/7': article,
@@ -39,8 +40,8 @@ async function openEditor(t) {
     return request.respond({ contentType: 'application/json', body: JSON.stringify({ code: '200', data: fixtures[path] }) })
   })
   await browser.setCookie({ name: 'blog_token', value: 'test', url: origin })
-  await page.goto(origin + 'admin/articles/7/edit')
-  await page.waitForSelector('[contenteditable=true]', { visible: true })
+  await page.goto(origin + 'admin/articles/' + path)
+  await page.waitForSelector('[aria-label="文章正文"]', { visible: true })
   return page
 }
 
@@ -72,10 +73,10 @@ test('编辑旧稿时单栏显示排版，点击原文可以继续修改', async
 })
 
 test('在窄屏写中文，全屏和 Esc 不会丢掉光标或正文', async t => {
-  const page = await openEditor(t)
+  const page = await openEditor(t, { path: 'new' })
   await page.setViewport({ width: 390, height: 844 })
   await page.evaluate(() => localStorage.setItem('theme', 'dark'))
-  await page.goto(new URL('/admin/articles/new', page.url()).href)
+  await page.reload()
   await page.waitForSelector('[aria-label="文章正文"]')
   await page.locator('::-p-text(全屏)').click()
   await page.waitForSelector('[contenteditable=true]:focus')
@@ -89,10 +90,77 @@ test('在窄屏写中文，全屏和 Esc 不会丢掉光标或正文', async t =
   await page.keyboard.type('** ')
   const text = () => page.$eval('[aria-label="文章正文"]', node => node.innerText)
   assert.match(await text(), /中文/)
-  assert.doesNotMatch(await text(), /zhong|##|\*\*/)
+  assert.doesNotMatch(await text(), /zhong|##/)
+  assert.ok(await page.$eval('[aria-label="文章正文"]', node =>
+    [...node.querySelectorAll('span')].filter(el => el.textContent === '**').every(el => el.offsetWidth === 0)
+  ))
   await page.keyboard.press('Escape')
   await page.waitForSelector('[contenteditable=true]:focus')
   await page.keyboard.sendCharacter('续写')
-  assert.match(await text(), /重点 续写/)
+  await page.locator('::-p-text(Markdown 源码)').click()
+  assert.match(await text(), /\*\*重点\*\* 续写/)
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+})
+
+test('旧稿原样保存，业务失败和网络失败都能继续写并重试', async t => {
+  const original = markdown.replaceAll('\n', '\r\n')
+  const writes = []
+  const page = await openEditor(t, {
+    content: original,
+    onRequest(request, path) {
+      if (request.method() !== 'PUT' || path !== '/api/admin/articles/7') return false
+      writes.push(JSON.parse(request.postData()))
+      if (writes.length === 2) return request.abort()
+      const response = writes.length === 1 ? { code: '500', msg: '模拟保存失败' } : { code: '200' }
+      return request.respond({ contentType: 'application/json', body: JSON.stringify(response) })
+    }
+  })
+  const save = () => page.locator('::-p-text(保存草稿)').click()
+  await save()
+  await page.waitForSelector('::-p-text(模拟保存失败)', { timeout: 4000 })
+  assert.equal(writes[0].content, original)
+  assert.equal(writes[0].status, '2')
+  await page.locator('::-p-text(结尾)').click()
+  await page.keyboard.press('End')
+  await page.keyboard.sendCharacter('，继续')
+  await save()
+  await page.waitForSelector('::-p-text(请重试)', { timeout: 4000 })
+  await save()
+  await page.waitForSelector('[placeholder="搜索文章标题或内容"]')
+  assert.equal(writes.length, 3)
+  assert.equal(writes[2].content, original + '，继续')
+})
+
+test('本地文档导入失败保留旧稿，文件夹图片上传后可预览和修改', async t => {
+  const page = await openEditor(t, {
+    onRequest(request, path) {
+      if (path === '/api/common/upload') {
+        return request.respond({ contentType: 'application/json', body: JSON.stringify({ code: '200', data: '/avatar.webp' }) })
+      }
+    }
+  })
+  const upload = (folder, md) => page.evaluate((folder, md) => {
+    const files = new DataTransfer()
+    const add = file => {
+      Object.defineProperty(file, 'webkitRelativePath', { value: 'doc/' + file.name })
+      files.items.add(file)
+    }
+    add(new File([md], '文档.md', { type: 'text/markdown' }))
+    if (folder) add(new File(['test'], '示意.png', { type: 'image/png' }))
+    const input = document.querySelector(folder ? '[webkitdirectory]' : '[accept*=".md"]')
+    input.files = files.files
+    input.dispatchEvent(new Event('change'))
+  }, folder, md)
+  const source = '# 导入正文\n\n![新图](示意.png)\n\n尾段'
+  await upload(false, source)
+  await page.waitForSelector('::-p-text(当前编辑内容已保留)')
+  await page.waitForSelector('::-p-text(现场编辑)')
+  await upload(true, source)
+  await page.waitForSelector('[aria-label="文章正文"] img[alt="新图"]', { visible: true })
+  await page.locator('::-p-text(Markdown 源码)').click()
+  assert.match(await page.$eval('[aria-label="文章正文"]', node => node.innerText), /!\[新图\]\(\/avatar.webp\)/)
+  await upload(false, '# 第二篇\n\n**新正文**\n\n尾段')
+  await page.waitForSelector('::-p-text(第二篇)')
+  await page.locator('::-p-text(即时编辑)').click()
+  assert.doesNotMatch(await page.$eval('[aria-label="文章正文"]', node => node.innerText), /\*\*|导入正文/)
 })

@@ -6,7 +6,7 @@
       </h1>
       
       <ToastUIEditor
-        @save="handleSave"
+        :submit="handleSave"
         @cancel="handleCancel"
       />
     </div>
@@ -31,10 +31,7 @@ const tags = ref([
   { id: 4, name: '教程' }
 ])
 
-const handleSave = (articleData) => {
-  console.log('保存文章数据:', articleData)
-  alert('文章保存成功！')
-}
+const handleSave = () => ({ code: '200' })
 
 const handleCancel = () => {
   console.log('取消编辑')
