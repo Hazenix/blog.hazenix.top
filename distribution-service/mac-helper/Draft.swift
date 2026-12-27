@@ -97,15 +97,15 @@ struct Draft: Codable {
         return editorAddress(url) == editor.absoluteString || (remoteId == nil && id(url) != nil)
     }
 
-    // 输入只来自禁用原始 HTML 的 MarkdownIt。核对所有可见文字，忽略排版空白和 AX 图片占位符。
+    // 输入来自禁用原始 HTML 的 MarkdownIt。忽略 AX 图片占位符，保留词间分隔。
     func matchesPastedText(_ actual: String) -> Bool {
         let text = body.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
             .replacingOccurrences(of: "&quot;", with: "\"")
             .replacingOccurrences(of: "&amp;", with: "&")
-        func visible(_ value: String) -> String {
-            value.filter { !$0.isWhitespace && $0 != "\u{fffc}" }
+        func visible(_ value: String) -> [Substring] {
+            value.replacingOccurrences(of: "\u{fffc}", with: "").split(whereSeparator: \.isWhitespace)
         }
         let expected = visible(text)
         return !expected.isEmpty && expected == visible(actual)

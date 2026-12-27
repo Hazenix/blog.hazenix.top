@@ -139,6 +139,10 @@ struct Tests {
                          body: "<p>首段 &amp; &lt;code&gt;</p>\n<p><strong>末段</strong><img src=\"https://example.org/image\"></p>")
         assert(rich.matchesPastedText("首段 & <code>\n\n末段\u{fffc}"))
         assert(!rich.matchesPastedText("首段 & <code>"))
+        let code = Draft(taskId: UUID(), platform: .zhihu, title: "代码", remoteId: nil,
+                         body: "<p>foo bar</p>\n<pre><code>return 1</code></pre>\n")
+        assert(code.matchesPastedText("  foo bar \n\nreturn 1"))
+        assert(!code.matchesPastedText("foobar\nreturn1"))
         assert(existing.matchesTitle(role: "AXTextArea", label: "", value: "原题"))
         assert(!existing.matchesTitle(role: "AXTextArea", label: "", value: "其他稿件"))
         assert(!existing.matchesTitle(role: "AXStaticText", label: "标题", value: "原题"))
