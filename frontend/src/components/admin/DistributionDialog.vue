@@ -40,6 +40,8 @@
 
       <section>
         <h3 class="font-medium mb-2">各平台结果</h3>
+        <el-alert v-if="unstarted.length" type="warning" :closable="false"
+          :title="`本机分发暂停，${unstarted.map(platformName).join('、')}尚未开始。回到文章管理页后可继续分发。`" />
         <el-alert v-if="pollError" type="warning" title="获取分发结果失败，正在自动重试" :closable="false" />
         <el-empty v-if="!records.length" description="尚未分发" :image-size="70" />
         <div v-for="record in records" :key="record.platform" class="py-2 border-b border-gray-200 dark:border-gray-700">
@@ -52,7 +54,7 @@
           <p v-if="record.coverStatus === 'uploaded'" class="text-xs text-green-700 mt-1">封面已上传</p>
           <p v-else-if="record.coverStatus === 'unsupported'" class="text-xs text-amber-700 mt-1">该平台暂未自动设置封面</p>
           <p v-else-if="record.coverStatus === 'failed' && !record.message?.includes('封面未成功')" class="text-xs text-amber-700 mt-1">封面未成功</p>
-          <el-button v-if="!readOnly && (['failed', 'pending', 'needs_auth'].includes(record.state) || record.coverStatus === 'failed')"
+          <el-button v-if="!readOnly && canRetry(record)"
             link type="primary" class="mr-3" :disabled="!ready || !accounts[record.platform]?.connected"
             @click="distribute(record.platform)">仅重试{{ platformName(record.platform) }}</el-button>
           <a v-if="record.remoteUrl" :href="record.remoteUrl" target="_blank" rel="noopener noreferrer" class="text-sm text-blue-600 hover:underline">查看平台稿件</a>
@@ -91,6 +93,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api/admin'
+import { isSuccess } from '@/utils/helpers'
 import DistributionFields from './DistributionFields.vue'
 import { accountLabel, accountsWithChrome, helperStatus, writeDraft } from '@/utils/chromeDrafts'
 
@@ -117,6 +120,7 @@ const chromeHint = computed(() => ({
 })[chrome.value.state])
 const localLogin = computed(() => platforms.some(platform => accounts.value[platform.id]?.loginMode === 'local'))
 const records = ref([])
+const unstarted = ref([])
 const selected = reactive(Object.fromEntries(platforms.map(platform => [platform.id, false])))
 const selectedIds = computed(() => platforms.filter(platform => selected[platform.id]).map(platform => platform.id))
 const config = reactive({ introTemplate: '', platformRules: '{}' })
@@ -147,6 +151,7 @@ const canSubmit = computed(() => ready.value && selectedIds.value.length > 0)
 const submitLabel = computed(() => {
   if (busy.value) return '分发中'
   if (dirty.value) return updating.value ? '保存设置并更新' : '保存设置并分发'
+  if (unstarted.value.length && selectedIds.value.every(id => unstarted.value.includes(id))) return '继续分发'
   return updating.value ? '更新所选平台' : '一键分发'
 })
 // 关闭或切换文章时，让上一次弹窗的请求失效，尤其是延迟返回的草稿记录。
@@ -155,6 +160,8 @@ let recordTimer
 let screenshotTimer
 
 const platformName = id => platforms.find(platform => platform.id === id)?.name || id
+const canRetry = record => ['failed', 'pending', 'needs_auth'].includes(record.state) ||
+  record.coverStatus === 'failed' || (record.state === 'draft' && record.message?.includes('正文图片转存失败'))
 const statusText = state => ({ queued: '排队中', running: '处理中', chrome: '本机 Chrome 保存中', published: '已公开', review: '待审核', draft: '草稿', pending: '待处理', needs_auth: '待授权', failed: '失败' })[state] || state
 const statusType = state => ({ published: 'success', review: 'warning', draft: 'info', pending: 'warning', needs_auth: 'warning', failed: 'danger' })[state] || 'info'
 
@@ -233,6 +240,7 @@ async function load() {
   serviceError.value = ''
   savedSettings.value = ''
   records.value = []
+  unstarted.value = []
   setAccounts({}, { state: 'offline' }, true)
   try {
     if (readOnly.value) {
@@ -338,24 +346,43 @@ async function distribute(retryPlatform) {
     if (version !== generation || (dirty.value && !await saveConfig(true))) return
     const server = ids.filter(id => !local.includes(id))
     let response
-    if (server.length) response = await adminApi.distributeArticle(articleId, server)
+    if (server.length) {
+      response = await adminApi.distributeArticle(articleId, server)
+      if (version !== generation) return
+      if (!isSuccess(response) || !Array.isArray(response.data)) throw new Error('服务器任务未确认')
+      records.value = response.data
+    }
     // 编辑器占用前台，必须串行。已开始的任务即使关闭弹窗也要回写结果。
     let failed = false
-    for (const id of local) {
+    for (const [index, id] of local.entries()) {
+      if (version !== generation) return
       try {
-        const { data } = await adminApi.beginChromeDraft(articleId, id)
-        if (data?.platform !== id || !data.taskId) throw new Error('本机任务创建失败')
+        const task = await adminApi.beginChromeDraft(articleId, id)
+        const { data } = task
+        if (!isSuccess(task) || data?.platform !== id || !data.taskId) throw new Error('本机任务创建失败')
         if (version === generation) {
           records.value = [...records.value.filter(row => row.platform !== id), { platform: id, state: 'chrome' }]
         }
-        const receipt = await writeDraft(data)
-        await adminApi.finishChromeDraft(articleId, id, receipt)
-        if (receipt.state !== 'draft') failed = true
+        const receipt = version === generation ? await writeDraft(data)
+          : { taskId: data.taskId, state: 'failed', reason: 'foreground' }
+        const result = await adminApi.finishChromeDraft(articleId, id, receipt)
+        failed = !isSuccess(result) || receipt.state !== 'draft'
       } catch { failed = true }
+      if (version !== generation) return
+      unstarted.value = unstarted.value.filter(platform => platform !== id)
+      if (failed) {
+        // 失去原编辑器后不能从其他标签继续写稿。只保留尚未提交的平台，避免再次覆盖。
+        if (!retryPlatform) {
+          unstarted.value = local.slice(index + 1)
+          for (const platform of ids) selected[platform] = unstarted.value.includes(platform)
+        }
+        break
+      }
     }
     if (local.length) response = await adminApi.getArticleDistributions(articleId)
     if (version !== generation) return
-    records.value = response.data || []
+    if (!isSuccess(response) || !Array.isArray(response.data)) throw new Error('分发结果未确认')
+    records.value = response.data
     schedulePoll(version)
     if (failed) ElMessage.warning('部分本机任务未确认，请核对各平台结果')
     else ElMessage.success(local.length ? '本机草稿已保存，请查看各平台结果' : '已加入分发队列，正在保存平台草稿')
