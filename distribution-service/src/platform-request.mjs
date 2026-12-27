@@ -40,7 +40,9 @@ export function configurePlatformRequests(runtime, platform, remoteId, coverUrl,
       requestOptions = { ...options, body: JSON.stringify(body) }
       const response = await originalFetch(requestUrl, requestOptions)
       const result = await response.json()
-      if (result.err_no === 0 && !result.data?.id) result.data = { ...result.data, id: remoteId }
+      if (result.err_no === 0 && (result.data?.id == null || result.data.id === '')) {
+        result.data = { ...result.data, id: remoteId }
+      }
       return new Response(JSON.stringify(result), { status: response.status, headers: { 'Content-Type': 'application/json' } })
     }
     if (platform === 'juejin' && url.endsWith('/article_draft/create') && options.body) {
@@ -68,7 +70,7 @@ export function configurePlatformRequests(runtime, platform, remoteId, coverUrl,
       if (failure !== undefined) return Response.json({ ret: failure }, { status: response.status })
       if (!response.ok) throw new Error('平台未返回稿件 ID 或编号无法确认，请核对草稿箱')
       if (remoteId && codes.length && (result.appMsgId == null || result.appMsgId === '')) result.appMsgId = remoteId
-      if (!remoteId && (codes.length || result?.appMsgId != null)) await recordCreated(result?.appMsgId)
+      if (!remoteId) await recordCreated(result?.appMsgId)
       return Response.json(result, { status: response.status })
     }
     if (!remoteId && response.ok) {
@@ -80,12 +82,16 @@ export function configurePlatformRequests(runtime, platform, remoteId, coverUrl,
       )
       if (creating) {
         const result = await response.clone().json().catch(() => null)
-        const accepted = platform === 'csdn' ? result?.code === 200
-          : platform === 'juejin' ? result?.err_no === 0
-            : platform === 'aliyun' ? result?.success === true : !!result?.id
-        const id = platform === 'zhihu' ? result?.id
-          : platform === 'aliyun' ? result?.data?.aid : result?.data?.id
-        if (accepted) await recordCreated(id)
+        // HTTP 成功但缺少平台状态时，不能确认是否已建稿。明确拒绝仍由适配器解释。
+        if (platform === 'zhihu') await recordCreated(result?.id)
+        else if (platform === 'csdn' && result?.code === 200) await recordCreated(result.data?.id)
+        else if (platform === 'juejin' && result?.err_no === 0) await recordCreated(result.data?.id)
+        else if (platform === 'aliyun' && result?.success === true) await recordCreated(result.data?.aid)
+        else if ((platform === 'csdn' && result?.code == null) ||
+          (platform === 'juejin' && result?.err_no == null) ||
+          (platform === 'aliyun' && result?.success == null)) {
+          throw new Error('平台未返回稿件 ID 或编号无法确认，请核对草稿箱')
+        }
       }
     }
     return response

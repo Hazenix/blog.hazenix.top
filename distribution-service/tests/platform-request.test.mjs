@@ -72,6 +72,16 @@ test('只在平台确认建稿后记录远端 ID', async () => {
   assert.deepEqual(created, ['new-123'])
 })
 
+test('缺少平台状态的建稿响应即使带有稿号也不能关联', async () => {
+  for (const [platform, url] of [
+    ['csdn', '/mdeditor/saveArticle'], ['juejin', '/article_draft/create'], ['aliyun', '/articleDraft/putDraft']
+  ]) {
+    const runtime = { async fetch() { return Response.json({ data: { id: '123', aid: 123 } }) } }
+    configurePlatformRequests(runtime, platform, null, null, {}, {}, () => assert.fail('不能记录稿号'))
+    await assert.rejects(runtime.fetch(url, { method: 'POST', body: '{}' }), /核对草稿箱/)
+  }
+})
+
 test('CSDN 和掘金更新时只接受原稿号，错号保留原关联并要求核对', async () => {
   for (const adapter of [new CSDNAdapter(), new JuejinAdapter()]) {
     let returnedId = '456'
@@ -90,6 +100,8 @@ test('CSDN 和掘金更新时只接受原稿号，错号保留原关联并要求
     assert.equal(issue.remoteId, '123')
     assert.equal(issue.remoteUrl, undefined)
     assert.match(issue.message, /核对/)
+    returnedId = 0
+    assert.equal(checkDraftResult(await publish(), '123', 'uploaded')?.state, 'pending')
     returnedId = '123'
     assert.equal(checkDraftResult(await publish(), '123', 'uploaded'), null)
   }
@@ -164,6 +176,8 @@ test('CSDN 新建成功却缺少稿号时提示核对，不记录稿号或掩盖
   const issue = await publish()
   assert.equal(issue.state, 'pending')
   assert.match(issue.message, /核对/)
+  response = {}
+  assert.equal((await publish()).state, 'pending')
   response = { code: 400, message: '标题过长' }
   assert.equal((await publish()).state, 'failed')
   assert.deepEqual(created, [])
@@ -214,7 +228,10 @@ test('公众号成功缺号时新建需核对，只有明确更新成功才复�
     assert.deepEqual(created, [])
     assert.equal((await weixinDraft(response, '123')).issue, null)
   }
-  assert.equal((await weixinDraft({}, '123')).issue.state, 'pending')
+  for (const response of [{}, { base_resp: {} }]) {
+    assert.equal((await weixinDraft(response)).issue.state, 'pending')
+    assert.equal((await weixinDraft(response, '123')).issue.state, 'pending')
+  }
   assert.deepEqual((await weixinDraft({ appMsgId: '123' })).created, ['123'])
   assert.equal((await weixinDraft({ appMsgId: '123' }, '123')).issue, null)
 })
