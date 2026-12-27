@@ -1,8 +1,18 @@
 import Foundation
+import ApplicationServices
 
 @main
 struct Tests {
     static func main() throws {
+        let probe = ChromeAccess.options(prompt: false)
+        let request = ChromeAccess.options(prompt: true)
+        assert(probe[kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String] == nil)
+        assert(request[kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String] as? Bool == true)
+        if #available(macOS 27.3, *) {
+            for options in [probe, request] {
+                assert(options["AXTrustedCheckOptionTargetBundleIdentifier"] as? String == "com.google.Chrome")
+            }
+        } else { assert(probe.isEmpty) }
         let id = "9223372036854775808"
         let newDraft = Draft(taskId: UUID(), platform: .zhihu, title: "文章", remoteId: nil, body: "<p>文章</p>")
         let update = Draft(taskId: UUID(), platform: .aliyun, title: "文章", remoteId: id, body: "内容")
@@ -61,6 +71,6 @@ struct Tests {
         let decoded = try JSONDecoder().decode(Draft.self, from: JSONEncoder().encode(newDraft))
         assert(decoded.taskId == newDraft.taskId)
         assert(receipt.taskId == newDraft.taskId.uuidString.lowercased() && receipt.remoteId == "123")
-        print("PASS: title matching, sign-in redirects, sequential drafts, editor origins, draft IDs, request validation, receipt")
+        print("PASS: Chrome permission scope, title matching, sign-in redirects, sequential drafts, editor origins, draft IDs, request validation, receipt")
     }
 }

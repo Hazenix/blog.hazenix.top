@@ -7,15 +7,15 @@
     <div v-else class="space-y-5">
       <section v-if="!readOnly">
         <h3 class="font-medium mb-2">目标平台</h3>
-        <el-alert v-if="localLogin || chrome !== 'offline'" :type="chrome === 'policy' ? 'warning' : 'info'" :closable="false" class="mb-3" :title="chromeHint" />
-        <el-button v-if="localLogin" size="small" class="mb-2" :loading="refreshing" :disabled="submitting" @click="refreshAccounts">刷新授权状态</el-button>
+        <el-alert v-if="localLogin || chrome !== 'unsupported'" :type="chrome === 'policy' ? 'warning' : 'info'" :closable="false" class="mb-3" :title="chromeHint" />
+        <el-button v-if="localLogin" size="small" class="mb-2" :loading="refreshing" :disabled="submitting" @click="refreshAccounts">刷新连接状态</el-button>
         <div v-for="platform in platforms" :key="platform.id" class="flex items-center justify-between gap-3 py-2 border-b border-gray-200 dark:border-gray-700">
           <div class="flex items-center gap-3">
             <el-checkbox v-model="selected[platform.id]" :disabled="submitting || refreshing || !accounts[platform.id]?.connected">
               {{ platform.name }}
             </el-checkbox>
             <el-tag :type="accounts[platform.id]?.connected ? 'success' : accounts[platform.id]?.saved ? 'warning' : 'info'" size="small">
-              {{ accountLabel(accounts[platform.id]) }}
+              {{ accountLabel(platform.id, accounts[platform.id], chrome) }}
             </el-tag>
           </div>
           <el-button v-if="!localLogin" size="small" @click="openLogin(platform.id)">
@@ -92,7 +92,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api/admin'
-import { accountsWithChrome, helperStatus, writeDraft } from '@/utils/chromeDrafts'
+import { accountLabel, accountsWithChrome, helperStatus, writeDraft } from '@/utils/chromeDrafts'
 
 const props = defineProps({ modelValue: Boolean, article: Object })
 const emit = defineEmits(['update:modelValue'])
@@ -105,13 +105,15 @@ const platforms = [
   { id: 'aliyun', name: '阿里云开发者社区' },
   { id: 'weixin', name: '微信公众号' },
 ]
-const accounts = ref({})
+const serverAccounts = ref({})
 const chrome = ref('offline')
+const accounts = computed(() => accountsWithChrome(serverAccounts.value, chrome.value))
 const chromeHint = computed(() => ({
   ready: '知乎和阿里云用本机 Chrome 当前账号保存草稿。助手会打开编辑器并覆盖剪贴板。同步期间请保持后台页面打开，暂时不要切换窗口或复制内容。',
-  permission: '本机助手尚无辅助功能权限。请在 macOS 系统设置中允许 Hazenix Drafts 后刷新。其余平台照常使用服务器会话。',
+  permission: '助手已连接，等待 Mac 允许它操作 Chrome。请在「隐私与安全 → 系统与 App 保护覆盖」点 +，为 Hazenix Drafts 选择 Google Chrome。旧系统请检查「辅助功能」。授权后会自动重连。',
   policy: '页面安全策略（CSP）拦截了本机助手。请重新加载文章管理页，若仍然提示拦截，请检查后台的 connect-src 配置。',
-  offline: '正在使用服务器会话。要复用知乎、阿里云的登录态，请在 Mac 上打开 Hazenix Drafts，确认 Chrome 允许本站访问本地网络，再刷新授权状态。',
+  offline: '尚未检查 Chrome 中的知乎和阿里云登录状态。打开 Hazenix Drafts 后会自动重连。若仍未连接，请检查 Chrome 是否允许本站访问本地网络。',
+  unsupported: '当前使用服务器会话。要使用本机账号，请用 Mac 版 Chrome 打开文章管理页。',
 })[chrome.value])
 const localLogin = computed(() => platforms.some(platform => accounts.value[platform.id]?.loginMode === 'local'))
 const records = ref([])
@@ -153,13 +155,6 @@ let recordTimer
 let screenshotTimer
 
 const platformName = id => platforms.find(platform => platform.id === id)?.name || id
-function accountLabel(account) {
-  if (account?.chrome) return '本机 Chrome · 助手就绪'
-  if (account?.verified) return '已验证'
-  if (account?.unavailable) return '已保存，暂时无法验证'
-  if (account?.connected) return '已保存会话'
-  return account?.saved ? '已保存，需重新验证' : '未授权'
-}
 const statusText = state => ({ queued: '排队中', running: '处理中', chrome: '本机 Chrome 保存中', published: '已公开', review: '待审核', draft: '草稿', pending: '待处理', needs_auth: '待授权', failed: '失败' })[state] || state
 const statusType = state => ({ published: 'success', review: 'warning', draft: 'info', pending: 'warning', needs_auth: 'warning', failed: 'danger' })[state] || 'info'
 
@@ -186,11 +181,12 @@ function schedulePoll(version) {
   }, 3000)
 }
 
-function setAccounts(next, initial = false) {
+function setAccounts(next, status, initial = false) {
+  serverAccounts.value = next
+  chrome.value = status
   for (const { id } of platforms) {
-    if (initial || !next[id]?.connected || !accounts.value[id]?.connected) selected[id] = !!next[id]?.connected
+    if (initial || !accounts.value[id]?.connected) selected[id] = !!accounts.value[id]?.connected
   }
-  accounts.value = next
 }
 
 async function refreshAccounts() {
@@ -198,20 +194,36 @@ async function refreshAccounts() {
   refreshing.value = true
   try {
     const [response, status] = await Promise.all([adminApi.getDistributionAccounts(), detectChrome()])
-    if (version === generation) {
-      chrome.value = status
-      setAccounts(accountsWithChrome(response.data || {}, status))
-    }
+    if (version === generation) setAccounts(response.data || {}, status)
   } catch {
-    if (version === generation) ElMessage.error('刷新授权状态失败')
+    if (version === generation) ElMessage.error('刷新连接状态失败')
   } finally {
     if (version === generation) refreshing.value = false
   }
 }
 
 function detectChrome() {
-  return /Macintosh/.test(navigator.userAgent) && /Chrome\//.test(navigator.userAgent) ? helperStatus() : 'offline'
+  return /Macintosh/.test(navigator.userAgent) && /Chrome\//.test(navigator.userAgent) ? helperStatus() : 'unsupported'
 }
+
+// 弹窗等待期间只探测本机。恢复时允许勾选，不替用户追加分发目标。
+watch(() => visible.value && ready.value && ['offline', 'permission'].includes(chrome.value), (retry, _, onCleanup) => {
+  if (!retry) return
+  let stopped = false
+  let timer = setTimeout(reconnect, 4000)
+  async function reconnect() {
+    if (!document.hidden) {
+      const status = await helperStatus()
+      if (stopped) return
+      chrome.value = status
+    }
+    if (!stopped) timer = setTimeout(reconnect, 4000)
+  }
+  onCleanup(() => {
+    stopped = true
+    clearTimeout(timer)
+  })
+}, { flush: 'sync' })
 
 async function load() {
   const version = ++generation
@@ -221,7 +233,7 @@ async function load() {
   serviceError.value = ''
   savedSettings.value = ''
   records.value = []
-  setAccounts({}, true)
+  setAccounts({}, 'offline', true)
   try {
     if (readOnly.value) {
       const response = await adminApi.getArticleDistributions(props.article.id)
@@ -241,8 +253,7 @@ async function load() {
     ruleForm.juejinCategoryId = existingRules.juejin?.categoryId || ''
     ruleForm.juejinTagIds = (existingRules.juejin?.tagIds || []).join(', ')
     savedSettings.value = settingsSnapshot()
-    chrome.value = status
-    setAccounts(accountsWithChrome(accountResponse.data || {}, status), true)
+    setAccounts(accountResponse.data || {}, status, true)
     records.value = recordResponse.data || []
     schedulePoll(version)
   } catch {
@@ -313,8 +324,18 @@ async function distribute(retryPlatform) {
         await ElMessageBox.confirm(warnings.join(''), '确认同步', { type: 'warning', confirmButtonText: '继续同步', cancelButtonText: '取消' })
       } catch { return }
     }
-    if (version !== generation || (dirty.value && !await saveConfig(true))) return
     const local = ids.filter(id => accounts.value[id]?.chrome)
+    if (local.length) {
+      const status = await helperStatus()
+      if (version !== generation) return
+      if (status !== 'ready') {
+        setAccounts(serverAccounts.value, status)
+        for (const id of local) selected[id] = false
+        ElMessage.warning('本机助手暂不可用，尚未提交。请检查连接后重新选择平台。')
+        return
+      }
+    }
+    if (version !== generation || (dirty.value && !await saveConfig(true))) return
     const server = ids.filter(id => !local.includes(id))
     let response
     if (server.length) response = await adminApi.distributeArticle(articleId, server)
@@ -416,7 +437,7 @@ async function completeLogin() {
   try {
     const response = await adminApi.completeDistributionLogin(loginPlatform.value)
     if (!response.data.connected) return ElMessage.warning(response.data.message)
-    accounts.value[loginPlatform.value] = { connected: true }
+    serverAccounts.value[loginPlatform.value] = { connected: true }
     selected[loginPlatform.value] = true
     loginVisible.value = false
     ElMessage.success('平台账号已授权')

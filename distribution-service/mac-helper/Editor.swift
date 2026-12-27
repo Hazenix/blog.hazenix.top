@@ -3,6 +3,24 @@ import ApplicationServices
 import Carbon.HIToolbox
 import os
 
+enum ChromeAccess {
+    static let bundleID = "com.google.Chrome"
+
+    static func options(prompt: Bool) -> [String: Any] {
+        var options: [String: Any] = [:]
+        if #available(macOS 27.3, *) {
+            // 旧 SDK 没有 kAXTrustedCheckOptionTargetBundleIdentifier 声明，用系统常量的实际值。
+            options["AXTrustedCheckOptionTargetBundleIdentifier"] = bundleID
+        }
+        if prompt { options[kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String] = true }
+        return options
+    }
+
+    static func allowed(prompt: Bool = false) -> Bool {
+        AXIsProcessTrustedWithOptions(options(prompt: prompt) as CFDictionary)
+    }
+}
+
 private extension AXUIElement {
     func attribute(_ key: String) -> CFTypeRef? {
         var value: CFTypeRef?
@@ -57,7 +75,6 @@ private struct Fields {
 
 // 只对刚从文章管理页打开的编辑器操作。没有后台按键监听，不读取浏览器配置或网站存储。
 final class Editor {
-    private let chrome = "com.google.Chrome"
     private let log = Logger(subsystem: "top.hazenix.drafts", category: "editor")
     private var continuation: (page: AXUIElement, platform: Platform, finished: TimeInterval)?
     private var app: AXUIElement?
@@ -138,7 +155,7 @@ final class Editor {
 
     func run(_ draft: Draft) -> Receipt {
         let failed = Receipt(draft, "failed")
-        guard let browser = NSWorkspace.shared.frontmostApplication, browser.bundleIdentifier == chrome,
+        guard let browser = NSWorkspace.shared.frontmostApplication, browser.bundleIdentifier == ChromeAccess.bundleID,
               let chromeURL = browser.bundleURL else { return failed }
         pid = browser.processIdentifier
         app = AXUIElementCreateApplication(pid)

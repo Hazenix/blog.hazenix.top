@@ -64,7 +64,7 @@ final class Listener {
     private func handle(_ connection: NWConnection, _ request: Request, _ data: Data) {
         if request.method == "OPTIONS" { reply(connection, "204 No Content", Data()); return }
         if request.method == "GET" {
-            let ready = AXIsProcessTrusted()
+            let ready = ChromeAccess.allowed()
             reply(connection, "200 OK", Data("{\"helper\":\"hazenix-chrome-v1\",\"ready\":\(ready)}".utf8))
             return
         }
@@ -72,7 +72,7 @@ final class Listener {
             reply(connection, "400 Bad Request", Data()); return
         }
         guard !busy, !seen.contains(draft.taskId) else { reply(connection, "409 Conflict", Data()); return }
-        guard AXIsProcessTrusted(), draft.valid else { finish(connection, Receipt(draft, "failed")); return }
+        guard ChromeAccess.allowed(), draft.valid else { finish(connection, Receipt(draft, "failed")); return }
         busy = true
         seen.insert(draft.taskId)
         DispatchQueue.global(qos: .userInitiated).async {

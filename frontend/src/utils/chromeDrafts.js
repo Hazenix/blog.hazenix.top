@@ -37,6 +37,19 @@ export function accountsWithChrome(accounts, status) {
   return next
 }
 
+export function accountLabel(id, account, status) {
+  if (account?.chrome) return '本机 Chrome · 助手就绪'
+  if (account?.verified) return '服务器 · 已验证'
+  if (!account?.connected && supported.includes(id)) {
+    if (status === 'offline') return '本机助手未连接'
+    if (status === 'permission') return '等待 Mac 授权'
+    if (status === 'policy') return '页面安全策略拦截'
+  }
+  if (account?.unavailable) return '服务器暂时无法验证'
+  if (account?.connected) return '服务器 · 已保存会话'
+  return account?.saved ? '服务器会话不可用' : '未授权'
+}
+
 export function editorInput({ taskId, platform, title, remoteId, markdown, sourceUrl }) {
   if (!supported.includes(platform)) throw new Error('平台不支持本机分发')
   const md = new MarkdownIt({ html: false, linkify: true })
