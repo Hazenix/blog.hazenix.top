@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createRuntime } from './runtime.mjs'
 import { checkPublishingSession, draftFailure, safeMessage } from './draft-result.mjs'
 import { configurePlatformRequests } from './platform-request.mjs'
+import { juejinOptions } from './juejin-options.mjs'
 import { keepExternalLinkText } from './wechat-links.mjs'
 import { hasUsableSession, markSessionExpired, readSession, saveSession, sessionPath, sessionVersion, renewSessions, verifySavedSession } from './session.mjs'
 
@@ -110,12 +111,13 @@ function accountStatus(platform) {
   const key = platform + ':' + sessionVersion(path)
   if (!accountChecks.has(key)) {
     let updated
+    const options = {}
     const check = verifySavedSession(path, async () => {
       const context = await createPublishingContext(platform)
       try {
         const { adapter, runtime } = await createAdapter(platform, context, 5000)
         const before = await context.storageState()
-        const problem = await checkPublishingSession(platform, adapter, runtime)
+        const problem = await checkPublishingSession(platform, adapter, runtime, options)
         if (!problem) {
           const after = await context.storageState()
           if (JSON.stringify(before.cookies) !== JSON.stringify(after.cookies)) updated = after
@@ -124,7 +126,9 @@ function accountStatus(platform) {
       } finally {
         await context.dispose()
       }
-    }, version => updated && saveSession(platform, updated, version)).finally(() => accountChecks.delete(key))
+    }, version => updated && saveSession(platform, updated, version))
+      .then(status => status.verified ? { ...status, ...options } : status)
+      .finally(() => accountChecks.delete(key))
     accountChecks.set(key, check)
   }
   return accountChecks.get(key)
@@ -284,8 +288,10 @@ const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost')
     if (request.method === 'GET' && url.pathname === '/health') return send(response, 200, { ok: true })
     if (request.method === 'GET' && url.pathname === '/accounts') {
+      const options = juejinOptions()
       const accounts = await Promise.all(Object.keys(platformModules).map(async platform => [platform, {
         ...await accountStatus(platform),
+        ...(platform === 'juejin' ? await options : {}),
         loginOpen: logins.has(platform),
         loginMode: browserLoginEnabled ? 'browser' : 'local',
       }]))

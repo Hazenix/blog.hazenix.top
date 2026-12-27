@@ -8,6 +8,32 @@ import { request } from 'playwright'
 import { createRuntime } from '../src/runtime.mjs'
 import { hasUsableSession, markSessionExpired, renewSessions, sessionVersion, verifySavedSession } from '../src/session.mjs'
 import { checkPublishingSession, safeMessage } from '../src/draft-result.mjs'
+import { juejinOptions } from '../src/juejin-options.mjs'
+
+test('CSDN 检查登录时仅提取编辑器专栏名称，原响应仍可供适配器读取', async () => {
+  const options = {}
+  const data = { categorys: ['开发工具', null, '阅读'], nickname: '模拟账号' }
+  const runtime = { fetch: async () => Response.json({ code: 200, data }) }
+  const adapter = { async checkAuth() {
+    const result = await (await runtime.fetch()).json()
+    return { isAuthenticated: result.code === 200 && !!result.data.nickname }
+  } }
+  assert.equal(await checkPublishingSession('csdn', adapter, runtime, options), null)
+  assert.deepEqual(options, { columns: ['开发工具', '阅读'] })
+})
+
+test('掘金选项保留长 ID 和搜索别名，单个接口失败不丢失另一个列表', async () => {
+  const category = { category_id: '7000000000000000001', category_name: '后端' }
+  const tag = { tag_id: '7000000000000000002', tag: { tag_name: 'Vue.js ', tag_alias: 'Vue' }, user_interact: {} }
+  const get = async () => Response.json({ err_no: 0, data: [category] })
+  const partial = await juejinOptions((url, init) => init.method ? Promise.reject(new Error('timeout')) : get())
+  assert.deepEqual(partial.categories, [{ value: category.category_id, label: '后端' }])
+  assert.equal(partial.tags, undefined)
+  const complete = await juejinOptions((url, init) => init.method
+    ? Response.json({ err_no: 0, data: [tag, { ...tag, tag_id: 1 }] }) : get())
+  assert.deepEqual(complete.tags, [{ value: tag.tag_id, label: 'Vue.js', alias: 'Vue' }])
+  assert.equal(await juejinOptions(() => assert.fail('不重复请求已缓存的选项')), complete)
+})
 
 test('登录失效后不再默认选中，重新导入后恢复，旧请求不能禁用新会话', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'distribution-test-'))

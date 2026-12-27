@@ -1,6 +1,6 @@
 // 部分上游 checkAuth 会把网络故障和 HTTP 5xx 一并吞掉，返回未登录。
 // 检查时只保留状态，不把请求头、用户信息或响应正文写入任务记录。
-export async function checkPublishingSession(platform, adapter, runtime) {
+export async function checkPublishingSession(platform, adapter, runtime, options) {
   const fetch = runtime.fetch
   let failure = '网络请求未完成'
   runtime.fetch = async (...args) => {
@@ -9,10 +9,16 @@ export async function checkPublishingSession(platform, adapter, runtime) {
       failure = null
     } else if (!response.ok) {
       failure = 'HTTP ' + response.status
-    } else if (platform !== 'weixin' && !await response.clone().json().catch(() => null)) {
-      failure = '平台返回的账号信息格式异常'
     } else {
       failure = null
+      if (platform !== 'weixin') {
+        const result = await response.clone().json().catch(() => null)
+        if (!result) failure = '平台返回的账号信息格式异常'
+        // CSDN 登录检查已返回编辑器专栏，只取名称，不转发账号信息。
+        if (options && platform === 'csdn' && result?.code === 200 && Array.isArray(result.data?.categorys)) {
+          options.columns = result.data.categorys.filter(name => typeof name === 'string' && name.trim())
+        }
+      }
     }
     return response
   }

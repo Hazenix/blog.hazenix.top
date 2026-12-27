@@ -1,5 +1,6 @@
 <template>
-  <el-dialog v-model="visible" :title="`分发文章：${article?.title || ''}`" width="min(900px, 96vw)" destroy-on-close>
+  <el-dialog v-model="visible" :title="`分发文章：${article?.title || ''}`" width="min(900px, 96vw)" top="4vh"
+    class="flex flex-col max-h-[92dvh]" body-class="overflow-y-auto pr-2" destroy-on-close>
     <el-alert v-if="serviceError" type="error" :title="serviceError" :closable="false" class="mb-4" />
 
     <el-skeleton v-if="loading" :rows="8" animated />
@@ -31,12 +32,10 @@
         </div>
         <el-input :disabled="submitting || savingConfig" v-model="config.introTemplate" type="textarea" :rows="2" maxlength="2000" show-word-limit />
         <p class="text-xs text-gray-500 mt-1">支持 {articleUrl} 和 {title}。微信公众号不添加此文案。设置保存后对所有文章生效。</p>
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4">
-          <el-input :disabled="submitting || savingConfig" v-model="ruleForm.csdnCategory" placeholder="CSDN 分类（空则用博客分类）" />
-          <el-input :disabled="submitting || savingConfig" v-model="ruleForm.juejinCategoryId" placeholder="掘金分类 ID" />
-          <el-input :disabled="submitting || savingConfig" v-model="ruleForm.juejinTagIds" placeholder="掘金标签 ID，逗号分隔" />
-        </div>
-        <p class="text-xs text-gray-500 mt-1">分类和标签只需配置一次；CSDN 标签默认使用博客文章标签。当前五个平台会先保存草稿，之后可到平台完成公开发布。</p>
+        <DistributionFields v-model:column="ruleForm.csdnCategory" v-model:category="ruleForm.juejinCategoryId"
+          v-model:tags="ruleForm.juejinTagIds" :accounts="accounts" :article="article"
+          :disabled="submitting || savingConfig" :refreshing="refreshing" @retry="refreshAccounts" />
+        <p class="text-xs text-gray-500 mt-3">CSDN 标签沿用博客文章标签。分发后可到各平台检查草稿并公开发布。</p>
       </section>
 
       <section>
@@ -92,6 +91,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api/admin'
+import DistributionFields from './DistributionFields.vue'
 import { accountLabel, accountsWithChrome, helperStatus, writeDraft } from '@/utils/chromeDrafts'
 
 const props = defineProps({ modelValue: Boolean, article: Object })
@@ -120,7 +120,7 @@ const records = ref([])
 const selected = reactive(Object.fromEntries(platforms.map(platform => [platform.id, false])))
 const selectedIds = computed(() => platforms.filter(platform => selected[platform.id]).map(platform => platform.id))
 const config = reactive({ introTemplate: '', platformRules: '{}' })
-const ruleForm = reactive({ csdnCategory: '', juejinCategoryId: '', juejinTagIds: '' })
+const ruleForm = reactive({ csdnCategory: '', juejinCategoryId: '', juejinTagIds: [] })
 let existingRules = {}
 const serviceError = ref('')
 const savingConfig = ref(false)
@@ -250,8 +250,8 @@ async function load() {
     Object.assign(config, configResponse.data)
     existingRules = JSON.parse(config.platformRules || '{}')
     ruleForm.csdnCategory = existingRules.csdn?.category || ''
-    ruleForm.juejinCategoryId = existingRules.juejin?.categoryId || ''
-    ruleForm.juejinTagIds = (existingRules.juejin?.tagIds || []).join(', ')
+    ruleForm.juejinCategoryId = String(existingRules.juejin?.categoryId || '')
+    ruleForm.juejinTagIds = (existingRules.juejin?.tagIds || []).map(String)
     savedSettings.value = settingsSnapshot()
     setAccounts(accountResponse.data || {}, status, true)
     records.value = recordResponse.data || []
@@ -288,7 +288,7 @@ async function saveConfig(silent = false) {
       juejin: {
         ...existingRules.juejin,
         categoryId: ruleForm.juejinCategoryId.trim(),
-        tagIds: ruleForm.juejinTagIds.split(/[,，]/).map(value => value.trim()).filter(Boolean),
+        tagIds: ruleForm.juejinTagIds,
       },
     })
     await adminApi.saveDistributionConfig({ ...config })
@@ -437,9 +437,10 @@ async function completeLogin() {
   try {
     const response = await adminApi.completeDistributionLogin(loginPlatform.value)
     if (!response.data.connected) return ElMessage.warning(response.data.message)
-    serverAccounts.value[loginPlatform.value] = { connected: true, verified: true }
+    serverAccounts.value[loginPlatform.value] = { ...serverAccounts.value[loginPlatform.value], connected: true, verified: true }
     selected[loginPlatform.value] = true
     loginVisible.value = false
+    await refreshAccounts()
     ElMessage.success('平台账号已授权')
   } finally {
     checkingLogin.value = false
