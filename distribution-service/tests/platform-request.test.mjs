@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { checkDraftResult } from '../src/draft-result.mjs'
 import { configurePlatformRequests } from '../src/platform-request.mjs'
 
 test('知乎再次同步复用原草稿 ID，不调用创建接口', async () => {
@@ -61,4 +62,42 @@ test('只在平台确认建稿后记录远端 ID', async () => {
   accepted = true
   await runtime.fetch(url, { method: 'POST', body: '{}' })
   assert.deepEqual(created, ['new-123'])
+})
+
+test('CSDN 和掘金更新时只接受原稿号，错号保留原关联并要求核对', async () => {
+  const { setLoggerConfig } = await import('../.upstream/packages/core/src/lib/logger.ts')
+  setLoggerConfig({ enabled: false })
+  const { CSDNAdapter } = await import('../.upstream/packages/core/src/adapters/platforms/csdn.ts')
+  const { JuejinAdapter } = await import('../.upstream/packages/core/src/adapters/platforms/juejin.ts')
+  for (const adapter of [new CSDNAdapter(), new JuejinAdapter()]) {
+    let returnedId = '456'
+    const runtime = { async fetch(url, options) {
+      if (url.endsWith('/getBaseInfo')) return Response.json({ code: 200, data: { name: '模拟' } })
+      if (url.endsWith('/sys/token')) return new Response(null, { headers: { 'x-ware-csrf-token': '0,sample' } })
+      assert.match(url, /saveArticle$|article_draft\/update$/)
+      assert.equal(JSON.parse(options.body).id, '123')
+      return Response.json({ code: 200, err_no: 0, data: { id: returnedId } })
+    } }
+    await adapter.init(runtime)
+    configurePlatformRequests(runtime, adapter.meta.id, '123', null, {}, {}, () => assert.fail('不能记录新稿号'))
+    const publish = () => adapter.publish({ title: '模拟', markdown: '正文' }, { draftOnly: true })
+    const issue = checkDraftResult(await publish(), '123', 'uploaded')
+    assert.equal(issue.state, 'pending')
+    assert.equal(issue.remoteId, '123')
+    assert.equal(issue.remoteUrl, undefined)
+    assert.match(issue.message, /核对/)
+    returnedId = '123'
+    assert.equal(checkDraftResult(await publish(), '123', 'uploaded'), null)
+  }
+})
+
+test('提交后无法解析平台回执时提醒核对，不把明确的业务拒绝当作待处理', () => {
+  for (const error of ['Unexpected end of JSON input', '创建草稿失败: 响应不是有效 JSON - <html>', '创建草稿失败: 无效响应']) {
+    const result = checkDraftResult({ success: false, error }, undefined, 'none')
+    assert.equal(result.state, 'pending')
+    assert.match(result.message, /核对/)
+  }
+  for (const error of ['标题过长', 'JSON 字段格式错误']) {
+    assert.equal(checkDraftResult({ success: false, error }, undefined, 'none').state, 'failed')
+  }
 })

@@ -8,6 +8,7 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import remarkStringify from 'remark-stringify'
 import { visit } from 'unist-util-visit'
+import { requiresLogin } from './draft-result.mjs'
 
 const maxImageBytes = 10 * 1024 * 1024
 const allowedImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
@@ -135,7 +136,7 @@ export async function prepareArticle(article, adapter, platform, renderFormula) 
       } catch (error) {
         // 只保留已验证可下载的公开原图。公众号要求平台素材，不能使用站外链接。
         if (platform === 'weixin' || !/^https:\/\//i.test(absolute) ||
-          /验证码|登录|captcha|unauthorized/i.test(error.message)) throw error
+          requiresLogin(error.message)) throw error
         uploaded.set(absolute, absolute)
         linkedImages++
       }
@@ -219,7 +220,8 @@ export async function prepareArticle(article, adapter, platform, renderFormula) 
         adapter.uploadImageByUrl = source => source === article.cover ? Promise.resolve(uploadedCover) : originalUpload(source)
       }
       coverStatus = 'uploaded'
-    } catch {
+    } catch (error) {
+      if (requiresLogin(error.message)) throw error
       // 封面失败不改变正文分发结果；禁止适配器再次上传并掩盖失败状态。
       preparedArticle.cover = undefined
       coverStatus = 'failed'

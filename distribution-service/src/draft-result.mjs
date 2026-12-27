@@ -41,9 +41,13 @@ export function safeMessage(message) {
   return detail.split(/[\r\n]/, 1)[0].replace(/https?:\/\/[^\s"'<>]+/gi, '[URL]').slice(0, 300)
 }
 
+export function requiresLogin(message) {
+  return /验证码|登录|captcha|unauthorized/i.test(message)
+}
+
 export function draftFailure(message, remoteId, coverStatus, uncertain = false) {
   const result = { remoteId, coverStatus, message }
-  if (/验证码|未登录|重新登录|登录态超时|请先登录|captcha|unauthorized/i.test(message)) {
+  if (requiresLogin(message)) {
     return { ...result, state: 'needs_auth', message: '请在平台完成验证并重新授权，再单独重试' }
   }
   if (/封面|cover (?:image )?(?:is )?(?:missing|required|invalid)/i.test(message)) {
@@ -52,4 +56,18 @@ export function draftFailure(message, remoteId, coverStatus, uncertain = false) 
   }
   const unconfirmed = uncertain || remoteId || /timeout|timed out|ECONNRESET|未返回稿件 ID/i.test(message)
   return { ...result, state: unconfirmed ? 'pending' : 'failed' }
+}
+
+export function checkDraftResult(result, remoteId, coverStatus) {
+  if (!result.success || !result.postId) {
+    // 上游会把保存请求的空响应或非 JSON 响应包装成普通失败。
+    if (!result.error || /Unexpected .*JSON|not valid JSON|响应不是有效 JSON|无效响应/i.test(result.error)) {
+      return draftFailure('未确认保存结果，请先核对平台草稿箱', remoteId, coverStatus, true)
+    }
+    return draftFailure(safeMessage(result.error), remoteId, coverStatus)
+  }
+  if (remoteId && String(result.postId) !== remoteId) {
+    return draftFailure('平台返回的稿件编号不一致，请核对原草稿后再重试', remoteId, coverStatus)
+  }
+  return null
 }
