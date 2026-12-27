@@ -52,6 +52,11 @@ struct Tests {
         assert(weixin.canFollow(.aliyun, secondsElapsed: 1, samePage: true))
         let wxReceipt = try JSONEncoder().encode(Receipt(wxUpdate, "draft", id))
         assert(!String(decoding: wxReceipt, as: UTF8.self).contains("mp.weixin.qq.com"))
+        let saved = try JSONSerialization.jsonObject(with: wxReceipt) as! [String: String]
+        assert(saved == ["taskId": wxUpdate.taskId.uuidString.lowercased(), "state": "draft", "remoteId": id])
+        let interrupted = try JSONEncoder().encode(Receipt(weixin, "pending", reason: .title))
+        let report = try JSONSerialization.jsonObject(with: interrupted) as! [String: String]
+        assert(report == ["taskId": weixin.taskId.uuidString.lowercased(), "state": "pending", "reason": "title"])
         let update = Draft(taskId: UUID(), platform: .aliyun, title: "文章", remoteId: id, body: "内容")
         assert(newDraft.valid && update.valid)
         assert(update.editor.absoluteString == "https://developer.aliyun.com/article/new?edit=\(id)")
@@ -60,6 +65,20 @@ struct Tests {
         assert(aliyun.matchesSavedBody("标题\n    code\n\n\n\n", "标题\n    code"))
         assert(!aliyun.matchesSavedBody("标题\n    code\n", "标题\ncode"))
         assert(!aliyun.matchesSavedBody("第一行\n第二行", "第一行"))
+        let markdown = String(repeating: "    代码📝\n\n", count: 1500) + "结尾"
+        let article = Draft(taskId: UUID(), platform: .aliyun, title: "长文", remoteId: nil, body: markdown + "\n")
+        let preview = String(markdown.prefix(3936))
+        assert(!article.matchesMarkdown(markdown, length: markdown.utf16.count + 2) { _ in nil })
+        assert(!article.matchesMarkdown(preview, length: nil) { _ in nil })
+        assert(!article.matchesMarkdown(preview, length: markdown.utf16.count) { _ in nil })
+        assert(article.matchesMarkdown(preview, length: markdown.utf16.count) { range in
+            (markdown as NSString).substring(with: range)
+        })
+        assert(!article.matchesMarkdown(preview, length: markdown.utf16.count) { _ in preview })
+        assert(!article.matchesMarkdown(preview, length: preview.utf16.count) { _ in preview })
+        assert(!article.matchesMarkdown(preview, length: markdown.utf16.count) { range in
+            (markdown.replacingOccurrences(of: "结尾", with: "其他") as NSString).substring(with: range)
+        })
         assert(newDraft.matchesSavedBody("  段落 \n \n 代码 A\n", "段落\n代码 A"))
         assert(!newDraft.matchesSavedBody("段落\n代码 A", "段落\n代码A"))
         assert(!newDraft.matchesSavedBody("段落\n末尾", "段落末尾"))
@@ -80,6 +99,18 @@ struct Tests {
         let routed = URL(string: update.editor.absoluteString + "#/")!
         assert(aliyun.accepts(URL(string: aliyun.editor.absoluteString + "#/")!))
         assert(aliyun.id(routed) == id && update.accepts(routed))
+        var target = EditorTarget(aliyun)
+        assert(target.observe(aliyun.editor, sameDocument: true))
+        assert(!target.observe(routed, sameDocument: false))
+        assert(!target.observe(aliyun.editor, sameDocument: true))
+        assert(target.pending(.save).reason == .foreground && target.pending(.save).remoteId == nil)
+        var savedTarget = EditorTarget(aliyun)
+        assert(savedTarget.observe(routed, sameDocument: true))
+        assert(!savedTarget.observe(URL(string: aliyun.editor.absoluteString + "?edit=123"), sameDocument: true))
+        assert(savedTarget.pending(.readback).remoteId == id)
+        var bound = EditorTarget(update)
+        assert(!bound.observe(nil, sameDocument: false))
+        assert(bound.pending(.body).remoteId == id)
         assert(!update.accepts(URL(string: aliyun.editor.absoluteString + "?edit=123#/")!))
         for suffix in ["#/other", "#/../", "?next=other#/", "#/#/"] {
             assert(!aliyun.accepts(URL(string: aliyun.editor.absoluteString + suffix)!))
@@ -102,6 +133,9 @@ struct Tests {
         assert(newDraft.matchesTitle(role: "AXTextArea", label: "", value: "文章", verifying: true))
         assert(newDraft.matchesTitle(role: "AXTextArea", label: "请输入标题（最多 100 个字）", value: ""))
         assert(update.matchesTitle(role: "AXTextField", label: "请填写标题", value: ""))
+        assert(aliyun.matchesTitle(role: "AXTextField", label: "", value: "文章", verifying: true))
+        assert(!aliyun.matchesTitle(role: "AXTextField", label: "", value: "文章"))
+        assert(!aliyun.matchesTitle(role: "AXTextField", label: "作者", value: "文章", verifying: true))
         let login = URL(string: "https://account.aliyun.com/login/login.htm?redirect=test")!
         assert(update.isSignIn(login) && !update.accepts(login))
         assert(!existing.isSignIn(login))
@@ -128,6 +162,6 @@ struct Tests {
         let decoded = try JSONDecoder().decode(Draft.self, from: JSONEncoder().encode(newDraft))
         assert(decoded.taskId == newDraft.taskId)
         assert(receipt.taskId == newDraft.taskId.uuidString.lowercased() && receipt.remoteId == "123")
-        print("PASS: Chrome permission scope, title matching, sign-in redirects, sequential drafts, editor origins, draft IDs, request validation, receipt, saved body, recent Aliyun draft, Weixin routing and draft-only controls")
+        print("PASS: Chrome permission scope, title matching, sign-in redirects, sequential drafts, editor origins, draft IDs, request validation, receipt reasons, document changes, long Markdown, recent Aliyun draft, Weixin routing and draft-only controls")
     }
 }

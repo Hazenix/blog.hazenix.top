@@ -111,6 +111,22 @@ struct Draft: Codable {
         return paragraphs(expected) == paragraphs(actual)
     }
 
+    // Chrome 的 AXValue 可能只含长文的可见部分。按 UTF-16 范围核对原文，不能把预览当全文。
+    func matchesMarkdown(_ value: String, length: Int?, readRange: (NSRange) -> String?) -> Bool {
+        guard let length else { return matchesSavedBody(body, value) }
+        if length == value.utf16.count { return matchesSavedBody(body, value) }
+        let source = body as NSString
+        guard length > value.utf16.count, length <= source.length,
+              matchesSavedBody(body, source.substring(to: length)) else { return false }
+        var offset = 0
+        while offset < length {
+            let range = source.rangeOfComposedCharacterSequences(for: NSRange(location: offset, length: min(2048, length - offset)))
+            guard NSMaxRange(range) <= length, readRange(range) == source.substring(with: range) else { return false }
+            offset = NSMaxRange(range)
+        }
+        return true
+    }
+
     // 阿里云新建页可能保存成功却不跳转。只读回本次时间段内唯一的同名稿，随后再核对全文。
     func savedDraftIndex(_ entries: [[String]], since start: Date, now: Date) -> Int? {
         guard platform == .aliyun, remoteId == nil else { return nil }
@@ -126,7 +142,7 @@ struct Draft: Codable {
         return matches.count == 1 ? matches.first : nil
     }
 
-    // 已有的知乎草稿在辅助功能树中可能只给出实际标题，不再显示 placeholder。
+    // 已填写的标题框在辅助功能树中可能只给出实际标题，不再显示 placeholder。
     func matchesTitle(role: String, label: @autoclosure () -> String, value: @autoclosure () -> String,
                       verifying: Bool = false) -> Bool {
         guard role == "AXTextArea" || role == "AXTextField" else { return false }
@@ -136,7 +152,9 @@ struct Draft: Codable {
                 ((verifying || remoteId != nil) && value() == title)
         }
         if hint == "标题" || hint.hasPrefix(platform == .zhihu ? "请输入标题" : "请填写标题") { return true }
-        return platform == .zhihu && (remoteId != nil || verifying) && role == "AXTextArea" && value() == title
+        guard remoteId != nil || verifying else { return false }
+        if platform == .aliyun { return role == "AXTextField" && hint.isEmpty && value() == title }
+        return role == "AXTextArea" && value() == title
     }
 
     func matchesSave(role: String, label: @autoclosure () -> String) -> Bool {
@@ -167,14 +185,47 @@ struct Draft: Codable {
     }
 }
 
+// 新建页只允许在同一文档内取得一次稿号。切页后即使又切回来，也须重新发起分发。
+struct EditorTarget {
+    private let draft: Draft
+    private(set) var remoteId: String?
+    private(set) var interrupted = false
+
+    init(_ draft: Draft) {
+        self.draft = draft
+        remoteId = draft.remoteId
+    }
+
+    mutating func observe(_ address: URL?, sameDocument: Bool) -> Bool {
+        guard !interrupted, sameDocument, let address, draft.accepts(address),
+              remoteId == nil || remoteId == draft.id(address) else {
+            interrupted = true
+            return false
+        }
+        remoteId = draft.id(address)
+        return true
+    }
+
+    func pending(_ reason: Receipt.Reason) -> Receipt {
+        Receipt(draft, "pending", remoteId, reason: interrupted ? .foreground : reason)
+    }
+}
+
 struct Receipt: Encodable {
+    enum Reason: String, Encodable {
+        case foreground, editor, existing, title, body, save, readback, invalid, permission
+    }
+
     let taskId: String
     let state: String
     let remoteId: String?
-    init(_ draft: Draft, _ state: String, _ remoteId: String? = nil) {
+    let reason: Reason?
+
+    init(_ draft: Draft, _ state: String, _ remoteId: String? = nil, reason: Reason? = nil) {
         self.taskId = draft.taskId.uuidString.lowercased()
         self.state = state
         self.remoteId = remoteId
+        self.reason = reason
     }
 }
 
