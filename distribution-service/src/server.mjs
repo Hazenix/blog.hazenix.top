@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createRuntime } from './runtime.mjs'
-import { checkPublishingSession, draftFailure, safeMessage } from './draft-result.mjs'
+import { checkDraftResult, checkPublishingSession, draftFailure, safeMessage } from './draft-result.mjs'
 import { configurePlatformRequests } from './platform-request.mjs'
 import { juejinOptions } from './juejin-options.mjs'
 import { keepExternalLinkText } from './wechat-links.mjs'
@@ -35,17 +35,6 @@ if (!existsSync(upstreamRoot)) throw new Error('未找到 Wechatsync Core，请�
 const upstreamLogger = await import(pathToFileURL(join(serviceRoot, '.upstream', 'packages', 'core', 'src', 'lib', 'logger.ts')).href)
 upstreamLogger.setLoggerConfig({ enabled: false })
 
-// Core 的 CSDN 适配器使用浏览器 FileReader；此处只补它需要的 data URI 能力。
-if (!globalThis.FileReader) {
-  globalThis.FileReader = class {
-    readAsDataURL(blob) {
-      blob.arrayBuffer().then(bytes => {
-        this.result = `data:${blob.type};base64,${Buffer.from(bytes).toString('base64')}`
-        this.onload?.()
-      }).catch(error => this.onerror?.(error))
-    }
-  }
-}
 if (!globalThis.NodeFilter) globalThis.NodeFilter = { SHOW_TEXT: 4 }
 
 let browser
@@ -253,10 +242,8 @@ async function publish(platform, payload) {
       createdId => saveJournal(payload.articleId, platform, createdId))
     submitted = true
     const result = await adapter.publish(article, { draftOnly: true })
-    if (!result.success || !result.postId) {
-      const createdId = remoteId || await readJournal(payload.articleId, platform)
-      return draftFailure(safeMessage(result.error || '平台未返回稿件 ID'), createdId, coverStatus)
-    }
+    const problem = checkDraftResult(result, remoteId || await readJournal(payload.articleId, platform), coverStatus)
+    if (problem) return problem
     await saveJournal(payload.articleId, platform, String(result.postId))
     if (sessionVersion(path) === version) await saveSession(platform, await context.storageState(), version)
     const notices = [remoteId ? '草稿已更新' : '草稿已创建']

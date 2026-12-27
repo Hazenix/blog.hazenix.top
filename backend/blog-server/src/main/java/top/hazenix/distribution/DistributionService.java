@@ -156,15 +156,14 @@ public class DistributionService {
                 article.at("/source/url").asText(), row.getRemoteId());
     }
 
-    public void finishChrome(Long articleId, String platform, UUID taskId, String state, String remoteId) {
+    public void finishChrome(Long articleId, String platform, UUID taskId, String state, String remoteId, String reason) {
         checkChromePlatform(platform);
         if (taskId == null || state == null || (remoteId != null && !remoteId.matches("[1-9][0-9]{0,29}"))
                 || ("draft".equals(state) && remoteId == null)) throw new IllegalArgumentException("无效的草稿回执");
         String message = switch (state) {
             case "draft" -> "已用本机 Chrome 保存草稿，请在平台检查排版和正文图片";
             case "needs_auth" -> "本机 Chrome 未进入编辑器，请检查当前浏览器账号";
-            case "pending" -> "本机 Chrome 未确认保存结果，请先核对平台草稿箱";
-            case "failed" -> "本机助手未能填写草稿，请检查辅助功能权限及编辑器";
+            case "pending", "failed" -> chromeFailure(state, reason);
             default -> throw new IllegalArgumentException("不支持的草稿状态");
         };
         var result = new DistributionRecord();
@@ -185,6 +184,24 @@ public class DistributionService {
         if (distributionMapper.finishChrome(result, taskId.toString()) != 1) {
             throw new IllegalArgumentException("本次任务已结束或草稿编号不匹配，请核对平台记录");
         }
+    }
+
+    // 旧助手没有原因码。只保存固定说明，不能把编辑地址或页面内容写入分发记录。
+    private static String chromeFailure(String state, String reason) {
+        boolean pending = "pending".equals(state);
+        String message = switch (reason == null ? "" : reason) {
+            case "foreground" -> "Chrome 已切走或不在文章管理页，请回到前台再同步";
+            case "permission" -> "请在 Mac 隐私与安全设置中允许助手控制 Chrome";
+            case "invalid" -> "标题或正文不符合平台要求，请检查标题长度和空白内容";
+            case "editor" -> "未找到编辑器，请检查登录状态和页面加载情况";
+            case "existing" -> "编辑器里已有未关联的内容，助手没有覆盖，请先处理原稿";
+            case "title" -> "未能确认标题，请检查编辑器焦点和标题长度";
+            case "body" -> "未能确认正文完整，请检查内容是否被截断";
+            case "save" -> "未能确认草稿是否保存";
+            case "readback" -> "未能重新打开并核对草稿内容";
+            default -> pending ? "本机 Chrome 未确认保存结果" : "本机助手未能填写草稿，请检查 Chrome 前台窗口和编辑器";
+        };
+        return pending ? message + "。请先核对平台草稿箱，避免重复建稿" : message;
     }
 
     private static void checkChromePlatform(String platform) {

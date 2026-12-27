@@ -108,10 +108,10 @@ class DistributionServiceTest {
     @Test
     void chromeReceiptsCannotPublishSwitchIdsOrFinishStaleJobs() {
         var task = java.util.UUID.randomUUID();
-        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "zhihu", task, "published", "10"));
-        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "zhihu", task, "draft", ""));
-        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "aliyun", task, "draft", "1?token=x"));
-        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "aliyun", task, "draft", "123"));
+        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "zhihu", task, "published", "10", null));
+        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "zhihu", task, "draft", "", null));
+        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "aliyun", task, "draft", "1?token=x", null));
+        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "aliyun", task, "draft", "123", null));
         var result = ArgumentCaptor.forClass(top.hazenix.distribution.DistributionRecord.class);
         verify(mapper).finishChrome(result.capture(), eq(task.toString()));
         assertEquals("https://developer.aliyun.com/article/new?edit=123", result.getValue().getRemoteUrl());
@@ -121,13 +121,33 @@ class DistributionServiceTest {
     @Test
     void weixinChromeReceiptKeepsOnlyDraftIdAndPublicEntry() {
         var task = java.util.UUID.randomUUID();
-        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "weixin", task, "draft", "12&token=x"));
+        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "weixin", task, "draft", "12&token=x", null));
         when(mapper.finishChrome(org.mockito.ArgumentMatchers.any(), eq(task.toString()))).thenReturn(1);
-        service.finishChrome(8L, "weixin", task, "draft", "5678");
+        service.finishChrome(8L, "weixin", task, "draft", "5678", null);
         var result = ArgumentCaptor.forClass(top.hazenix.distribution.DistributionRecord.class);
         verify(mapper).finishChrome(result.capture(), eq(task.toString()));
         assertEquals("https://mp.weixin.qq.com/", result.getValue().getRemoteUrl());
         assertEquals("5678", result.getValue().getRemoteId());
+    }
+
+    @Test
+    void chromeFailureExplainsTheStageWithoutPersistingUntrustedText() {
+        var task = java.util.UUID.randomUUID();
+        when(mapper.finishChrome(org.mockito.ArgumentMatchers.any(), eq(task.toString()))).thenReturn(1);
+        service.finishChrome(8L, "zhihu", task, "failed", null, "foreground");
+        service.finishChrome(8L, "aliyun", task, "pending", "123", "body");
+        service.finishChrome(8L, "weixin", task, "failed", null, "https://example.org/secret");
+        service.finishChrome(8L, "weixin", task, "failed", null, null);
+        var results = ArgumentCaptor.forClass(top.hazenix.distribution.DistributionRecord.class);
+        verify(mapper, org.mockito.Mockito.times(4)).finishChrome(results.capture(), eq(task.toString()));
+        var rows = results.getAllValues();
+        assertTrue(rows.get(0).getMessage().contains("前台"));
+        assertTrue(rows.get(1).getMessage().contains("正文"));
+        assertTrue(rows.get(1).getMessage().contains("核对"));
+        assertEquals("pending", rows.get(1).getState());
+        assertEquals("123", rows.get(1).getRemoteId());
+        assertEquals(rows.get(3).getMessage(), rows.get(2).getMessage());
+        assertFalse(rows.get(2).getMessage().contains("secret"));
     }
 
     @Test
