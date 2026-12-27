@@ -2,6 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { checkDraftResult } from '../src/draft-result.mjs'
 import { configurePlatformRequests } from '../src/platform-request.mjs'
+import { setLoggerConfig } from '../.upstream/packages/core/src/lib/logger.ts'
+import { AliyunAdapter } from '../.upstream/packages/core/src/adapters/platforms/aliyun.ts'
+import { CSDNAdapter } from '../.upstream/packages/core/src/adapters/platforms/csdn.ts'
+import { JuejinAdapter } from '../.upstream/packages/core/src/adapters/platforms/juejin.ts'
+import { ZhihuAdapter } from '../.upstream/packages/core/src/adapters/platforms/zhihu.ts'
+
+setLoggerConfig({ enabled: false })
 
 test('知乎再次同步复用原草稿 ID，不调用创建接口', async () => {
   const calls = []
@@ -65,10 +72,6 @@ test('只在平台确认建稿后记录远端 ID', async () => {
 })
 
 test('CSDN 和掘金更新时只接受原稿号，错号保留原关联并要求核对', async () => {
-  const { setLoggerConfig } = await import('../.upstream/packages/core/src/lib/logger.ts')
-  setLoggerConfig({ enabled: false })
-  const { CSDNAdapter } = await import('../.upstream/packages/core/src/adapters/platforms/csdn.ts')
-  const { JuejinAdapter } = await import('../.upstream/packages/core/src/adapters/platforms/juejin.ts')
   for (const adapter of [new CSDNAdapter(), new JuejinAdapter()]) {
     let returnedId = '456'
     const runtime = { async fetch(url, options) {
@@ -99,5 +102,77 @@ test('提交后无法解析平台回执时提醒核对，不把明确的业务�
   }
   for (const error of ['标题过长', 'JSON 字段格式错误']) {
     assert.equal(checkDraftResult({ success: false, error }, undefined, 'none').state, 'failed')
+  }
+})
+
+test('阿里云仅向可精确表示的稿号发送更新，不覆盖相邻编号', async () => {
+  const sent = []
+  const runtime = { async fetch(url, options) {
+    if (url.endsWith('/my/user/getUser')) return Response.json({ success: true, data: { uccId: 'demo' } })
+    if (url.endsWith('/article/new')) return new Response('GLOBAL_CONFIG = {"csrf_key":"field","csrf_val":"sample"};')
+    assert.match(url, /articleDraft\/putDraft\?/)
+    sent.push(JSON.parse(options.body).aid)
+    return Response.json({ success: true, data: { aid: 123 } })
+  } }
+  const adapter = new AliyunAdapter()
+  await adapter.init(runtime)
+  assert.throws(() => configurePlatformRequests(runtime, 'aliyun', '9007199254740993'), /核对/)
+  configurePlatformRequests(runtime, 'aliyun', '123')
+  const result = await adapter.publish({ title: '模拟', markdown: '正文' }, { draftOnly: true })
+  assert.deepEqual(sent, [123])
+  assert.equal(checkDraftResult(result, '123', 'none'), null)
+})
+
+test('知乎新建回执中的超长数字不能触发正文写入，长字符串稿号原样使用', async () => {
+  const updated = []
+  const created = []
+  const id = '9223372036854775809'
+  let response = '{"id":' + id + '}'
+  const runtime = { async fetch(url) {
+    if (url.endsWith('/api/articles/drafts')) return new Response(response)
+    updated.push(url)
+    return new Response(null, { status: 204 })
+  } }
+  const adapter = new ZhihuAdapter()
+  await adapter.init(runtime)
+  configurePlatformRequests(runtime, 'zhihu', null, null, {}, {}, value => created.push(value))
+  const publish = () => adapter.publish({ title: '模拟', html: '<p>正文</p>' }, { draftOnly: true })
+  const issue = checkDraftResult(await publish(), null, 'none')
+  assert.deepEqual(updated, [])
+  assert.deepEqual(created, [])
+  assert.equal(issue.state, 'pending')
+  assert.match(issue.message, /核对/)
+  response = JSON.stringify({ id })
+  assert.equal((await publish()).postId, id)
+  assert.deepEqual(updated, ['https://zhuanlan.zhihu.com/api/articles/' + id + '/draft'])
+  assert.deepEqual(created, [id])
+})
+
+test('CSDN 新建成功却缺少稿号时提示核对，不记录稿号或掩盖明确的业务拒绝', async () => {
+  const created = []
+  let response = { code: 200, data: {} }
+  const runtime = { async fetch(url) {
+    if (url.endsWith('/getBaseInfo')) return Response.json({ code: 200, data: { name: '模拟' } })
+    return Response.json(response)
+  } }
+  const adapter = new CSDNAdapter()
+  await adapter.init(runtime)
+  configurePlatformRequests(runtime, 'csdn', null, null, {}, {}, id => created.push(id))
+  const publish = async () => checkDraftResult(await adapter.publish({ title: '模拟', markdown: '正文' },
+    { draftOnly: true }), null, 'none')
+  const issue = await publish()
+  assert.equal(issue.state, 'pending')
+  assert.match(issue.message, /核对/)
+  response = { code: 400, message: '标题过长' }
+  assert.equal((await publish()).state, 'failed')
+  assert.deepEqual(created, [])
+})
+
+test('最终回执只接受安全整数或原样的字符串稿号', () => {
+  const check = postId => checkDraftResult({ success: true, postId }, null, 'none')
+  assert.equal(check(123), null)
+  assert.equal(check('9223372036854775809'), null)
+  for (const id of [Number.MAX_SAFE_INTEGER + 1, -1, 12.3, ['123']]) {
+    assert.equal(check(id).state, 'pending')
   }
 })

@@ -58,6 +58,11 @@ export function draftFailure(message, remoteId, coverStatus, uncertain = false) 
   return { ...result, state: unconfirmed ? 'pending' : 'failed' }
 }
 
+export function validDraftId(id) {
+  if (typeof id === 'string') return /^[A-Za-z0-9_-]{1,100}$/.test(id)
+  return Number.isSafeInteger(id) && id > 0
+}
+
 export function checkDraftResult(result, remoteId, coverStatus) {
   if (!result.success || !result.postId) {
     // 上游会把保存请求的空响应或非 JSON 响应包装成普通失败。
@@ -66,8 +71,8 @@ export function checkDraftResult(result, remoteId, coverStatus) {
     }
     return draftFailure(safeMessage(result.error), remoteId, coverStatus)
   }
-  if (remoteId && String(result.postId) !== remoteId) {
-    return draftFailure('平台返回的稿件编号不一致，请核对原草稿后再重试', remoteId, coverStatus)
+  if (!validDraftId(result.postId) || (remoteId && String(result.postId) !== remoteId)) {
+    return draftFailure('平台返回的稿件编号无法确认，请核对草稿后再重试', remoteId, coverStatus, true)
   }
   return null
 }

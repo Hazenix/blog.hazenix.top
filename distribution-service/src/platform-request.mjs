@@ -1,8 +1,12 @@
-const safeRemoteId = /^[A-Za-z0-9_-]{1,100}$/
+import { validDraftId } from './draft-result.mjs'
 
 /** 在上游草稿适配器发请求前替换创建操作，确保再次同步不会重复建稿。 */
 export function configurePlatformRequests(runtime, platform, remoteId, coverUrl, article = {}, settings = {}, onCreated) {
-  if (remoteId && !safeRemoteId.test(remoteId)) throw new Error('无效的平台稿件 ID')
+  if (remoteId && !validDraftId(remoteId)) throw new Error('无效的平台稿件 ID')
+  // 阿里云更新请求的 aid 是 JSON 数字，舍入后可能覆盖另一篇草稿。
+  if (platform === 'aliyun' && remoteId && (!/^[1-9]\d*$/.test(remoteId) || !Number.isSafeInteger(Number(remoteId)))) {
+    throw new Error('无法准确指定阿里云稿件 ID，未提交更新，请核对原草稿')
+  }
   settings ||= {}
   const originalFetch = runtime.fetch.bind(runtime)
   runtime.fetch = async (url, options = {}) => {
@@ -41,7 +45,6 @@ export function configurePlatformRequests(runtime, platform, remoteId, coverUrl,
       requestOptions = { ...options, body: JSON.stringify(body) }
     }
     if (platform === 'aliyun' && remoteId && url.includes('/articleDraft/putDraft') && options.body) {
-      if (!/^[1-9]\d*$/.test(remoteId)) throw new Error('无效的阿里云稿件 ID')
       requestOptions = { ...options, body: JSON.stringify({ ...JSON.parse(options.body), aid: Number(remoteId) }) }
     }
     if (platform === 'weixin' && remoteId && url.includes('/operate_appmsg') && url.includes('sub=create')) {
@@ -55,7 +58,7 @@ export function configurePlatformRequests(runtime, platform, remoteId, coverUrl,
       return new Response(JSON.stringify(result), { status: response.status, headers: { 'Content-Type': 'application/json' } })
     }
     const response = await originalFetch(requestUrl, requestOptions)
-    if (!remoteId && onCreated && response.ok) {
+    if (!remoteId && response.ok) {
       const creating = (
         (platform === 'csdn' && url.includes('/mdeditor/saveArticle')) ||
         (platform === 'zhihu' && url.endsWith('/api/articles/drafts')) ||
@@ -74,7 +77,9 @@ export function configurePlatformRequests(runtime, platform, remoteId, coverUrl,
             : platform === 'juejin' ? result?.data?.id
               : platform === 'aliyun' ? result?.data?.aid
                 : result?.appMsgId
-        if (accepted && id) await onCreated(String(id))
+        // 知乎会马上用回执编号写入正文，必须在适配器拿到回执前拦截缺失或失真的编号。
+        if (accepted && !validDraftId(id)) throw new Error('平台未返回稿件 ID 或编号无法确认，请核对草稿箱')
+        if (accepted) await onCreated?.(String(id))
       }
     }
     return response
