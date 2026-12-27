@@ -8,6 +8,11 @@ export function configurePlatformRequests(runtime, platform, remoteId, coverUrl,
     throw new Error('无法准确指定阿里云稿件 ID，未提交更新，请核对原草稿')
   }
   settings ||= {}
+  async function recordCreated(id) {
+    // 知乎会马上用回执编号写入正文，必须在适配器拿到回执前拦截缺失或失真的编号。
+    if (!validDraftId(id)) throw new Error('平台未返回稿件 ID 或编号无法确认，请核对草稿箱')
+    await onCreated?.(String(id))
+  }
   const originalFetch = runtime.fetch.bind(runtime)
   runtime.fetch = async (url, options = {}) => {
     let requestUrl = url
@@ -47,39 +52,40 @@ export function configurePlatformRequests(runtime, platform, remoteId, coverUrl,
     if (platform === 'aliyun' && remoteId && url.includes('/articleDraft/putDraft') && options.body) {
       requestOptions = { ...options, body: JSON.stringify({ ...JSON.parse(options.body), aid: Number(remoteId) }) }
     }
-    if (platform === 'weixin' && remoteId && url.includes('/operate_appmsg') && url.includes('sub=create')) {
+    const weixinDraft = platform === 'weixin' && url.includes('/operate_appmsg') && url.includes('sub=create')
+    if (weixinDraft && remoteId) {
       requestUrl = url.replace('sub=create', 'sub=update')
       const body = new URLSearchParams(options.body)
       body.set('AppMsgId', remoteId)
       requestOptions = { ...options, body }
-      const response = await originalFetch(requestUrl, requestOptions)
-      const result = await response.json()
-      if (!result.appMsgId && (result.ret === 0 || result.base_resp?.ret === 0)) result.appMsgId = remoteId
-      return new Response(JSON.stringify(result), { status: response.status, headers: { 'Content-Type': 'application/json' } })
     }
     const response = await originalFetch(requestUrl, requestOptions)
+    if (weixinDraft) {
+      const result = await response.json()
+      // 上游只凭 appMsgId 判成功。错误回执也可能带稿号，只交还错误码以沿用原错误提示。
+      const codes = [result?.ret, result?.base_resp?.ret].filter(code => code != null)
+      const failure = codes.find(code => code !== 0 && code !== '0')
+      if (failure !== undefined) return Response.json({ ret: failure }, { status: response.status })
+      if (!response.ok) throw new Error('平台未返回稿件 ID 或编号无法确认，请核对草稿箱')
+      if (remoteId && codes.length && (result.appMsgId == null || result.appMsgId === '')) result.appMsgId = remoteId
+      if (!remoteId && (codes.length || result?.appMsgId != null)) await recordCreated(result?.appMsgId)
+      return Response.json(result, { status: response.status })
+    }
     if (!remoteId && response.ok) {
       const creating = (
         (platform === 'csdn' && url.includes('/mdeditor/saveArticle')) ||
         (platform === 'zhihu' && url.endsWith('/api/articles/drafts')) ||
         (platform === 'juejin' && url.endsWith('/article_draft/create')) ||
-        (platform === 'aliyun' && url.includes('/articleDraft/putDraft')) ||
-        (platform === 'weixin' && url.includes('/operate_appmsg') && url.includes('sub=create'))
+        (platform === 'aliyun' && url.includes('/articleDraft/putDraft'))
       )
       if (creating) {
         const result = await response.clone().json().catch(() => null)
         const accepted = platform === 'csdn' ? result?.code === 200
           : platform === 'juejin' ? result?.err_no === 0
-            : platform === 'aliyun' ? result?.success === true
-              : platform === 'weixin' ? !!result?.appMsgId : !!result?.id
-        const id = platform === 'csdn' ? result?.data?.id
-          : platform === 'zhihu' ? result?.id
-            : platform === 'juejin' ? result?.data?.id
-              : platform === 'aliyun' ? result?.data?.aid
-                : result?.appMsgId
-        // 知乎会马上用回执编号写入正文，必须在适配器拿到回执前拦截缺失或失真的编号。
-        if (accepted && !validDraftId(id)) throw new Error('平台未返回稿件 ID 或编号无法确认，请核对草稿箱')
-        if (accepted) await onCreated?.(String(id))
+            : platform === 'aliyun' ? result?.success === true : !!result?.id
+        const id = platform === 'zhihu' ? result?.id
+          : platform === 'aliyun' ? result?.data?.aid : result?.data?.id
+        if (accepted) await recordCreated(id)
       }
     }
     return response

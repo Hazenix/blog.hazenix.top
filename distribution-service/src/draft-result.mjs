@@ -59,7 +59,7 @@ export function draftFailure(message, remoteId, coverStatus, uncertain = false) 
 }
 
 export function validDraftId(id) {
-  if (typeof id === 'string') return /^[A-Za-z0-9_-]{1,100}$/.test(id)
+  if (typeof id === 'string') return /^[A-Za-z0-9_-]{1,100}$/.test(id) && !/^(?:0+|-\d+)$/.test(id)
   return Number.isSafeInteger(id) && id > 0
 }
 

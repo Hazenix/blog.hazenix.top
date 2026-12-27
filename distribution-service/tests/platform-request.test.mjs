@@ -7,6 +7,7 @@ import { AliyunAdapter } from '../.upstream/packages/core/src/adapters/platforms
 import { CSDNAdapter } from '../.upstream/packages/core/src/adapters/platforms/csdn.ts'
 import { JuejinAdapter } from '../.upstream/packages/core/src/adapters/platforms/juejin.ts'
 import { ZhihuAdapter } from '../.upstream/packages/core/src/adapters/platforms/zhihu.ts'
+import { WeixinAdapter } from '../.upstream/packages/core/src/adapters/platforms/weixin.ts'
 
 setLoggerConfig({ enabled: false })
 
@@ -172,7 +173,61 @@ test('最终回执只接受安全整数或原样的字符串稿号', () => {
   const check = postId => checkDraftResult({ success: true, postId }, null, 'none')
   assert.equal(check(123), null)
   assert.equal(check('9223372036854775809'), null)
-  for (const id of [Number.MAX_SAFE_INTEGER + 1, -1, 12.3, ['123']]) {
+  assert.equal(check('draft-123'), null)
+  for (const id of [Number.MAX_SAFE_INTEGER + 1, -1, 12.3, ['123'], '0', '000', '-1']) {
     assert.equal(check(id).state, 'pending')
+  }
+})
+
+async function weixinDraft(response, remoteId) {
+  const created = []
+  const runtime = { async fetch(url, options) {
+    assert.equal(new URL(url).searchParams.get('sub'), remoteId ? 'update' : 'create')
+    assert.equal(options.body.get('AppMsgId'), remoteId || '')
+    return Response.json(response)
+  } }
+  const adapter = new WeixinAdapter()
+  await adapter.init(runtime)
+  adapter.weixinMeta = {}
+  configurePlatformRequests(runtime, 'weixin', remoteId, null, {}, {}, id => created.push(id))
+  const result = await adapter.publish({ title: '模拟', html: '<p>正文</p>' }, { draftOnly: true })
+  return { issue: checkDraftResult(result, remoteId, 'none'), created, result }
+}
+
+test('公众号回执的错误码优先于稿号和另一个成功码，保留原错误提示', async () => {
+  for (const remoteId of [undefined, '123']) {
+    for (const response of [{ ret: 200003, appMsgId: '123' },
+      { ret: 0, base_resp: { ret: 200003 }, appMsgId: '123' }, { ret: 200003, base_resp: { ret: 0 } }]) {
+      const { issue, created, result } = await weixinDraft(response, remoteId)
+      assert.deepEqual(created, [])
+      assert.match(result.error, /登录态超时/)
+      assert.equal(issue.state, 'needs_auth')
+      assert.equal(issue.remoteId, remoteId)
+    }
+  }
+})
+
+test('公众号成功缺号时新建需核对，只有明确更新成功才复用原号', async () => {
+  for (const response of [{ ret: 0 }, { base_resp: { ret: 0 } }]) {
+    const { issue, created } = await weixinDraft(response)
+    assert.equal(issue.state, 'pending')
+    assert.deepEqual(created, [])
+    assert.equal((await weixinDraft(response, '123')).issue, null)
+  }
+  assert.equal((await weixinDraft({}, '123')).issue.state, 'pending')
+  assert.deepEqual((await weixinDraft({ appMsgId: '123' })).created, ['123'])
+  assert.equal((await weixinDraft({ appMsgId: '123' }, '123')).issue, null)
+})
+
+test('公众号成功回执里的无效编号不能写入记录，错号更新保留原号并提醒核对', async () => {
+  for (const appMsgId of [0, '0', '-1', Number.MAX_SAFE_INTEGER + 1]) {
+    const { issue, created } = await weixinDraft({ ret: 0, appMsgId })
+    assert.equal(issue.state, 'pending')
+    assert.deepEqual(created, [])
+  }
+  for (const appMsgId of [0, '0', '456']) {
+    const { issue } = await weixinDraft({ ret: 0, appMsgId }, '123')
+    assert.equal(issue.state, 'pending')
+    assert.equal(issue.remoteId, '123')
   }
 })
