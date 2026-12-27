@@ -144,14 +144,17 @@ private struct Fields {
             return draft.matchesTitle(role: node.role, label: node.label, value: node.text, verifying: verifying)
         }) else { return nil }
         var foundTitle = false
-        guard let body = document.first({ node in
+        var bodies: [AXUIElement] = []
+        _ = document.first { node in
             if CFEqual(node, title) { foundTitle = true; return false }
             guard foundTitle, node.role == "AXTextArea", !node.label.contains("摘要") else { return false }
-            if draft.platform == .weixin {
-                return !["author", "js_description", "digest"].contains(node.domID) && !node.label.contains("作者")
-            }
-            return true
-        }) else { return nil }
+            if draft.platform == .weixin && (["author", "js_description", "digest"].contains(node.domID) ||
+                                            node.label.contains("作者")) { return false }
+            bodies.append(node)
+            return draft.platform == .aliyun || bodies.count > 1
+        }
+        guard let body = bodies.first, draft.platform == .aliyun ||
+              draft.acceptsFieldPair(titles: [title.label], bodies: bodies.map(\.label)) else { return nil }
         self.title = title
         self.body = body
     }
@@ -389,13 +392,17 @@ final class Editor {
 
         // 阿里云要在正文失焦后才提交变更，直接保存可能仍写入旧值。
         if draft.platform == .aliyun {
-            guard active(), let current = Fields(document, draft, verifying: true),
-                  draft.hasTitle(current.title.text), active(),
-                  AXUIElementSetAttributeValue(current.title, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
-                  wait(2, { () -> Bool? in
-                      guard active(), let focused = app?.element("AXFocusedUIElement") else { return nil }
-                      return CFEqual(focused, current.title) ? true : nil
-                  }) == true else { return target.pending(.body) }
+            let blurred: Bool? = wait(5, untilInterrupted: { target.interrupted }) {
+                guard active(), let current = Fields(document, draft, verifying: true),
+                      current.verifiedBody(draft) != nil, active() else { return nil }
+                AXUIElementSetAttributeValue(current.title, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                guard let focused = app?.element("AXFocusedUIElement"), CFEqual(focused, current.title) else { return nil }
+                return true
+            }
+            guard blurred == true else {
+                log.error("Could not finish editing Aliyun Markdown")
+                return target.pending(.body)
+            }
         }
         // 粘贴会重建正文控件。等同一页的标题和正文稳定后再读取，不能继续使用旧节点。
         Thread.sleep(forTimeInterval: 1.2)
@@ -415,8 +422,8 @@ final class Editor {
             }
         }
         if draft.platform == .aliyun {
-            let acknowledged = wait(5, untilInterrupted: { target.interrupted }) {
-                guard active() else { return nil as AXUIElement? }
+            let acknowledged: AXUIElement? = wait(5, untilInterrupted: { target.interrupted }) {
+                guard active() else { return nil }
                 return document.first { $0.role == "AXStaticText" && $0.staticText == "保存草稿成功" }
             }
             if acknowledged == nil { log.error("No Aliyun confirmation before draft readback") }
@@ -437,12 +444,28 @@ final class Editor {
             log.error("Could not reopen the saved editor")
             return target.pending(.readback)
         }
-        let verified: AXUIElement? = wait(30) {
-            guard let reloaded = current(draft), let address = reloaded.url, draft.id(address) == id, !CFEqual(reloaded, document),
-                  let result = Fields(reloaded, draft, verifying: true),
-                  result.verifiedBody(draft, expected: expected) != nil,
-                  let active = current(draft), CFEqual(active, reloaded), active.url.flatMap(draft.id) == id else { return nil }
-            return reloaded
+        var previousRead: AXUIElement?
+        func readBack(_ seconds: Int, from source: AXUIElement) -> AXUIElement? {
+            wait(seconds) {
+                guard let reloaded = current(draft), let address = reloaded.url, draft.id(address) == id,
+                      !CFEqual(reloaded, document), !CFEqual(reloaded, source),
+                      let result = Fields(reloaded, draft, verifying: true) else { return nil }
+                if previousRead == nil { previousRead = reloaded }
+                guard result.verifiedBody(draft, expected: expected) != nil,
+                      let active = current(draft), CFEqual(active, reloaded), active.url.flatMap(draft.id) == id else { return nil }
+                return reloaded
+            }
+        }
+        let updatingAliyun = draft.platform == .aliyun && draft.remoteId != nil
+        var verified = readBack(30, from: document)
+        // 同号更新后首屏可能仍是旧稿。只再读一次，绝不重发保存。
+        if verified == nil, updatingAliyun, let previousRead, let page = current(draft),
+           CFEqual(page, previousRead), let address = page.url,
+           let fields = Fields(page, draft, verifying: true), fields.title.text == draft.title,
+           draft.canRecheckUpdate(at: address, previous: originalBody, loaded: fields.body.text),
+           openEditor(draft.editor, in: chromeURL, from: page) {
+            log.notice("Rechecking unchanged Aliyun draft")
+            verified = readBack(18, from: page)
         }
         guard let verified else {
             log.error("Draft readback did not match")

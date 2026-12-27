@@ -123,6 +123,11 @@ struct Tests {
         assert(update.savedDraftIndex([["文章", recent]], since: start, now: start.addingTimeInterval(15)) == nil)
         assert(newDraft.savedDraftIndex([["文章", recent]], since: start, now: start.addingTimeInterval(15)) == nil)
         let routed = URL(string: update.editor.absoluteString + "#/")!
+        assert(update.canRecheckUpdate(at: routed, previous: "旧稿", loaded: "旧稿"))
+        assert(!update.canRecheckUpdate(at: routed, previous: "旧稿", loaded: "其他内容"))
+        assert(!update.canRecheckUpdate(at: aliyun.editor, previous: "旧稿", loaded: "旧稿"))
+        assert(!aliyun.canRecheckUpdate(at: routed, previous: "旧稿", loaded: "旧稿"))
+        assert(!update.canRecheckUpdate(at: routed, previous: "", loaded: ""))
         assert(aliyun.accepts(URL(string: aliyun.editor.absoluteString + "#/")!))
         assert(aliyun.id(routed) == id && update.accepts(routed))
         var target = EditorTarget(aliyun)
@@ -186,6 +191,8 @@ struct Tests {
             assert(!draft.acceptsFieldPair(titles: ["", ""], bodies: [""]))
             assert(!draft.acceptsFieldPair(titles: ["请输入摘要"], bodies: [""]))
             assert(!draft.acceptsFieldPair(titles: [""], bodies: ["作者"]))
+            assert(!draft.acceptsFieldPair(titles: [""], bodies: ["评论"]))
+            assert(draft.acceptsFieldPair(titles: ["标题"], bodies: ["请输入正文"]))
         }
         assert(newDraft.matchesTitle(role: "AXTextArea", label: "", value: "文章", verifying: true))
         assert(newDraft.matchesTitle(role: "AXTextArea", label: "请输入标题（最多 100 个字）", value: ""))

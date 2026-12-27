@@ -170,11 +170,16 @@ struct Draft: Codable {
         value == title || (platform == .weixin && value == title + "\n")
     }
 
+    func canRecheckUpdate(at url: URL, previous: String, loaded: String) -> Bool {
+        platform == .aliyun && remoteId != nil && accepts(url) && previous != body &&
+            !previous.isEmpty && loaded == previous
+    }
+
     // 编辑器重建后也要拒绝多余的文本区和相互矛盾的提示。
     func acceptsFieldPair(titles: [String], bodies: [String]) -> Bool {
         guard titles.count == 1, bodies.count == 1 else { return false }
-        return !["摘要", "作者", "正文"].contains(where: titles[0].contains) &&
-            !["摘要", "作者", "标题"].contains(where: bodies[0].contains)
+        return (titles[0].isEmpty || titles[0] == title || titles[0].contains("标题")) &&
+            (bodies[0].isEmpty || bodies[0].contains("正文"))
     }
 
     func canUseBlankTitle(hasBodyHint: Bool, label: String, value: String) -> Bool {
