@@ -192,6 +192,8 @@ struct Tests {
             assert(!draft.acceptsFieldPair(titles: ["请输入摘要"], bodies: [""]))
             assert(!draft.acceptsFieldPair(titles: [""], bodies: ["作者"]))
             assert(!draft.acceptsFieldPair(titles: [""], bodies: ["评论"]))
+            assert(!draft.acceptsFieldPair(titles: [""], bodies: ["评论正文"]))
+            assert(!draft.acceptsFieldPair(titles: ["评论标题"], bodies: [""]))
             assert(draft.acceptsFieldPair(titles: ["标题"], bodies: ["请输入正文"]))
         }
         assert(newDraft.matchesTitle(role: "AXTextArea", label: "", value: "文章", verifying: true))

@@ -178,8 +178,9 @@ struct Draft: Codable {
     // 编辑器重建后也要拒绝多余的文本区和相互矛盾的提示。
     func acceptsFieldPair(titles: [String], bodies: [String]) -> Bool {
         guard titles.count == 1, bodies.count == 1 else { return false }
-        return (titles[0].isEmpty || titles[0] == title || titles[0].contains("标题")) &&
-            (bodies[0].isEmpty || bodies[0].contains("正文"))
+        let hint = titles[0]
+        return (hint.isEmpty || hint == title || matchesTitle(role: "AXTextArea", label: hint, value: "")) &&
+            ["", "正文", "请输入正文", "从这里开始写正文"].contains(bodies[0])
     }
 
     func canUseBlankTitle(hasBodyHint: Bool, label: String, value: String) -> Bool {
