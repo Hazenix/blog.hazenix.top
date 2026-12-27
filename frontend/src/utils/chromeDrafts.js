@@ -6,6 +6,7 @@ const local = 'http://127.0.0.1:47823'
 const options = { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store' }
 const legacyPlatforms = ['zhihu', 'aliyun']
 const supported = [...legacyPlatforms, 'weixin']
+const failureReasons = ['foreground', 'permission', 'invalid', 'editor', 'existing', 'title', 'body', 'save', 'readback']
 
 export async function helperStatus(fetcher = fetch, events = globalThis.document) {
   let blocked = false
@@ -103,11 +104,13 @@ export async function writeDraft(draft, fetcher = fetch) {
       signal: AbortSignal.timeout(210000),
     })
     if (!response.ok) return pending
-    const { taskId, state, remoteId } = await response.json()
+    const { taskId, state, remoteId, reason } = await response.json()
     if (taskId !== draft.taskId || !['draft', 'pending', 'failed', 'needs_auth'].includes(state)) return pending
     if (remoteId != null && (typeof remoteId !== 'string' || !/^[1-9]\d{0,29}$/.test(remoteId) ||
       (draft.remoteId && draft.remoteId !== remoteId))) return pending
     if (state === 'draft' && !remoteId) return pending
-    return { taskId, state, remoteId }
+    const receipt = { taskId, state, remoteId }
+    if (['failed', 'pending'].includes(state) && failureReasons.includes(reason)) receipt.reason = reason
+    return receipt
   } catch { return pending }
 }

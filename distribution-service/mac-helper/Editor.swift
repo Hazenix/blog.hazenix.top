@@ -47,6 +47,14 @@ private extension AXUIElement {
         return ""
     }
     var text: String { attribute("AXValue") as? String ?? "" }
+    func text(in range: NSRange) -> String? {
+        var span = CFRange(location: range.location, length: range.length)
+        var value: CFTypeRef?
+        guard let parameter = AXValueCreate(.cfRange, &span),
+              AXUIElementCopyParameterizedAttributeValue(self, kAXStringForRangeParameterizedAttribute as CFString,
+                                                        parameter, &value) == .success else { return nil }
+        return value as? String
+    }
     var url: URL? { attribute("AXURL") as? URL }
     var children: [AXUIElement] { attribute("AXChildren") as? [AXUIElement] ?? [] }
 
@@ -75,6 +83,19 @@ private extension AXUIElement {
 
 private struct Fields {
     let title, body: AXUIElement
+
+    func verifiedBody(_ draft: Draft, expected: String? = nil) -> String? {
+        guard title.text == draft.title else { return nil }
+        let text = body.text
+        if draft.platform == .aliyun {
+            let length = body.attribute("AXNumberOfCharacters") as? Int
+            return draft.matchesMarkdown(text, length: length, readRange: body.text(in:)) ? draft.body : nil
+        }
+        if let expected {
+            guard draft.matchesSavedBody(expected, text) else { return nil }
+        } else if !draft.matchesPastedText(text) { return nil }
+        return text
+    }
 
     init?(_ document: AXUIElement, _ draft: Draft, verifying: Bool = false) {
         guard let title = document.first({ node in
@@ -138,25 +159,30 @@ final class Editor {
         return true
     }
 
-    private func paste(_ content: String, html: Bool, into field: AXUIElement, on document: AXUIElement, for draft: Draft) -> Bool {
-        func focused() -> Bool {
-            guard let focused = app?.element("AXFocusedUIElement"), let actual = current(draft),
-                  CFEqual(document, actual), CFEqual(focused, field) else { return false }
-            return true
+    private func paste(_ content: String, into key: KeyPath<Fields, AXUIElement>, original: String,
+                       on document: AXUIElement, for draft: Draft, active: () -> Bool, didPaste: () -> Void) -> Bool {
+        func focused(_ field: AXUIElement) -> Bool {
+            guard active(), let focused = app?.element("AXFocusedUIElement") else { return false }
+            return CFEqual(focused, field)
         }
-        guard let active = current(draft), CFEqual(document, active),
-              AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
-              wait(2, { focused() ? true : nil }) == true else {
+        // 打开编辑器时控件可能重建。仅在派发粘贴前重试聚焦，绝不重发粘贴。
+        let field: AXUIElement? = wait(4) {
+            guard active(), let fields = Fields(document, draft, verifying: key == \.body),
+                  key == \.title || fields.title.text == draft.title else { return nil }
+            let candidate = fields[keyPath: key]
+            guard candidate.text == original, active() else { return nil }
+            if !focused(candidate) && active() {
+                AXUIElementSetAttributeValue(candidate, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            }
+            return focused(candidate) ? candidate : nil
+        }
+        guard let field else {
             log.error("Editor field did not receive focus")
             return false
         }
-        func hasSelection() -> Bool {
-            (field.attribute("AXSelectedText") as? String)?.isEmpty == false
-        }
-        let original = field.text
         if !original.isEmpty {
-            guard focused(), command(kVK_ANSI_A),
-                  wait(2, { hasSelection() ? true : nil }) == true else {
+            guard focused(field), command(kVK_ANSI_A),
+                  wait(2, { (field.attribute("AXSelectedText") as? String)?.isEmpty == false ? true : nil }) == true else {
                 log.error("Could not select existing editor text")
                 return false
             }
@@ -165,27 +191,35 @@ final class Editor {
         if !original.isEmpty && selection?.isEmpty != false { return false }
         // 不读取原剪贴板。只有编辑器字段仍有焦点，且剪贴板未被其他进程改写时才粘贴。
         let board = NSPasteboard.general
-        guard focused() else { return false }
+        guard focused(field) else { return false }
         board.clearContents()
+        let html = key == \.body && draft.platform != .aliyun
         guard board.setString(content, forType: html ? .html : .string) else { return false }
         let version = board.changeCount
         // 系统提示可能短暂抢走焦点。只在同一文档、原输入框和选区均未变化时粘贴。
-        guard wait(2, { focused() ? true : nil }) == true,
+        guard wait(2, { focused(field) ? true : nil }) == true,
               field.text == original, selection == field.attribute("AXSelectedText") as? String,
-              focused(), version == board.changeCount, command(kVK_ANSI_V) else {
+              focused(field), version == board.changeCount, command(kVK_ANSI_V) else {
             log.error("Editor selection, focus or clipboard changed before paste")
             return false
         }
+        didPaste()
         // 派发按键不代表内容已插入，不能把仍被选中的旧正文当作本次保存结果。
-        return wait(5, { !hasSelection() && !field.text.isEmpty ? true : nil }) == true
+        return wait(5, {
+            guard active(), let updated = Fields(document, draft, verifying: true),
+                  updated.title.text == draft.title else { return nil }
+            let result = updated[keyPath: key]
+            guard (result.attribute("AXSelectedText") as? String)?.isEmpty != false, !result.text.isEmpty else { return nil }
+            return true
+        }) == true
     }
 
-    private func wait<T>(_ seconds: Int, _ check: () -> T?) -> T? {
+    private func wait<T>(_ seconds: Int, untilInterrupted interrupted: () -> Bool = { false }, _ check: () -> T?) -> T? {
         let deadline = Date().addingTimeInterval(Double(seconds))
         repeat {
             if let result = check() { return result }
             Thread.sleep(forTimeInterval: 0.45)
-        } while Date() < deadline
+        } while Date() < deadline && !interrupted()
         return nil
     }
 
@@ -231,133 +265,131 @@ final class Editor {
         }
         guard let selected, let foreground = current(draft), CFEqual(page, foreground), selected.press() else { return nil }
         return wait(20) {
-            guard let document = current(draft), let id = document.url.flatMap(draft.id),
-                  let fields = Fields(document, draft, verifying: true), fields.title.text == draft.title,
-                  draft.matchesSavedBody(draft.body, fields.body.text) else { return nil }
+            guard let document = current(draft), CFEqual(document, page), let id = document.url.flatMap(draft.id),
+                  let fields = Fields(document, draft, verifying: true), fields.verifiedBody(draft) != nil,
+                  let active = current(draft), CFEqual(active, document), active.url.flatMap(draft.id) == id else { return nil }
+            continuation = (active, draft.platform, ProcessInfo.processInfo.systemUptime)
             return id
         }
     }
 
     func run(_ draft: Draft) -> Receipt {
-        let failed = Receipt(draft, "failed")
+        let interrupted = Receipt(draft, "failed", reason: .foreground)
+        let previous = continuation
+        continuation = nil
         guard let browser = NSWorkspace.shared.frontmostApplication, browser.bundleIdentifier == ChromeAccess.bundleID,
-              let chromeURL = browser.bundleURL else { return failed }
+              let chromeURL = browser.bundleURL else { return interrupted }
         pid = browser.processIdentifier
         app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app!, 1)
         // Chrome 首次开启无障碍树时，窗口可能先于网页节点出现。
         guard let start = wait(3, { page() }), let startURL = start.url else {
             log.error("Could not locate the foreground article page")
-            return failed
+            return interrupted
         }
-        let fromBatch = continuation.map {
+        let fromBatch = previous.map {
             draft.canFollow($0.platform, secondsElapsed: ProcessInfo.processInfo.systemUptime - $0.finished,
                             samePage: CFEqual($0.page, start))
         } ?? false
-        continuation = nil
         guard startURL.absoluteString == Request.origin + "/admin/articles" || fromBatch,
-              openEditor(draft.editor, in: chromeURL, from: start) else { return failed }
-        // 同一批从上一个平台的编辑器或登录提示页继续。切换标签后立即失效。
-        // 不缓存登录页地址，其中可能带有临时的跳转参数。
-        defer {
-            if let last = page(), !CFEqual(start, last), let url = last.url,
-               draft.accepts(url) || draft.isSignIn(url) {
+              openEditor(draft.editor, in: chromeURL, from: start) else { return interrupted }
+        func unavailable() -> Receipt {
+            guard let last = page() else { return interrupted }
+            if !CFEqual(start, last), let url = last.url, draft.isSignIn(url) {
                 continuation = (last, draft.platform, ProcessInfo.processInfo.systemUptime)
-            }
-        }
-        if draft.platform == .weixin && !openWeixinArticle(draft, in: chromeURL) {
-            if let url = page()?.url, draft.isSignIn(url) { return Receipt(draft, "needs_auth") }
-            log.error("Could not open the Weixin article editor")
-            return failed
-        }
-        let baseline: (AXUIElement, Fields)? = wait(27) {
-            guard let document = current(draft), let fields = Fields(document, draft) else { return nil }
-            if draft.remoteId != nil && fields.title.text.isEmpty { return nil }
-            if draft.platform == .weixin && draft.remoteId == nil && document.url.flatMap(draft.id) != nil { return nil }
-            return (document, fields)
-        }
-        guard let (document, fields) = baseline else {
-            if let url = page()?.url, draft.isSignIn(url) {
                 return Receipt(draft, "needs_auth")
             }
+            return Receipt(draft, "failed", reason: .editor)
+        }
+        if draft.platform == .weixin && !openWeixinArticle(draft, in: chromeURL) {
+            log.error("Could not open the Weixin article editor")
+            return unavailable()
+        }
+        // 一旦进入目标编辑页就锁定文档，不能在等控件时换到另一个同平台标签。
+        var editor: AXUIElement?
+        var target = EditorTarget(draft)
+        func active() -> Bool {
+            guard let editor, !target.interrupted else { return false }
+            let current = page()
+            return target.observe(current?.url, sameDocument: current.map { CFEqual(editor, $0) } ?? false)
+        }
+        let baseline: Fields? = wait(27, untilInterrupted: { target.interrupted }) {
+            if editor == nil, let candidate = current(draft), !CFEqual(start, candidate) { editor = candidate }
+            guard let document = editor, active(), let fields = Fields(document, draft) else { return nil }
+            if draft.remoteId != nil && fields.title.text.isEmpty { return nil }
+            return fields
+        }
+        guard let document = editor, let fields = baseline, active() else {
             log.error("Timed out waiting for the foreground editor and its fields")
-            return failed
+            if let editor, let last = page(), CFEqual(last, editor), let url = last.url, draft.isSignIn(url) { return unavailable() }
+            return target.interrupted ? interrupted : unavailable()
         }
         // 新建页如果恢复了旧的本地草稿，不能覆盖这份未关联的稿件。
-        if draft.remoteId == nil && !(fields.title.text.isEmpty && fields.body.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-            return failed
-        }
-        func pending() -> Receipt {
-            let id = current(draft)?.url.flatMap(draft.id) ?? draft.remoteId
-            return Receipt(draft, "pending", id)
+        let originalTitle = fields.title.text
+        let originalBody = fields.body.text
+        if draft.remoteId == nil && !(originalTitle.isEmpty && originalBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+            return Receipt(draft, "failed", reason: .existing)
         }
         let started = Date()
-        if fields.title.text != draft.title {
-            guard paste(draft.title, html: false, into: fields.title, on: document, for: draft),
-                  wait(3, { fields.title.text == draft.title ? true : nil }) == true else {
+        func didPaste() { target.didPaste = true }
+        if originalTitle != draft.title {
+            guard paste(draft.title, into: \.title, original: originalTitle, on: document, for: draft,
+                        active: active, didPaste: didPaste) else {
                 log.error("Could not confirm the title")
-                return pending()
+                return target.pending(.title)
             }
         }
-        // 标题变化可能让站点重建正文框，粘贴前重新定位。
-        guard let refreshed = Fields(document, draft, verifying: true), refreshed.title.text == draft.title,
-              paste(draft.body, html: draft.platform != .aliyun, into: refreshed.body, on: document, for: draft) else {
+        guard paste(draft.body, into: \.body, original: originalBody, on: document, for: draft,
+                    active: active, didPaste: didPaste) else {
             log.error("Could not paste the body")
-            return pending()
+            return target.pending(.body)
         }
 
         // 粘贴会重建正文控件。等同一页的标题和正文稳定后再读取，不能继续使用旧节点。
         Thread.sleep(forTimeInterval: 1.2)
-        var failure = "window"
-        let expected: String? = wait(10) {
-            guard let active = page() else { return nil }
-            guard let address = active.url, draft.accepts(address) else { failure = "editor URL"; return nil }
-            guard CFEqual(document, active) else { failure = "document changed"; return nil }
-            guard let fields = Fields(active, draft, verifying: true) else { failure = "fields"; return nil }
-            guard fields.title.text == draft.title else { failure = "title"; return nil }
-            let body = fields.body.text
-            guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { failure = "empty body"; return nil }
-            guard draft.platform != .aliyun || draft.matchesSavedBody(draft.body, body) else {
-                failure = "Markdown length \(body.utf16.count), expected \(draft.body.utf16.count)"
-                return nil
-            }
-            return body
+        let expected: String? = wait(10, untilInterrupted: { target.interrupted }) {
+            guard active(), let fields = Fields(document, draft, verifying: true) else { return nil }
+            return fields.verifiedBody(draft)
         }
         guard let expected else {
-            log.error("Could not read the foreground editor after paste: \(failure, privacy: .public)")
-            return pending()
+            log.error("Could not verify the foreground editor after paste")
+            return target.pending(.body)
         }
         if draft.platform != .zhihu {
-            guard let active = current(draft), CFEqual(document, active),
-                  let save = active.first({ draft.matchesSave(role: $0.role, label: $0.label) }),
-                  let foreground = current(draft), CFEqual(foreground, active), save.press() else {
+            guard active(), let save = document.first({ draft.matchesSave(role: $0.role, label: $0.label) }),
+                  active(), save.press() else {
                 log.error("Could not confirm or save the draft")
-                return pending()
+                return target.pending(.save)
             }
         }
         // 第一次保存会由网站分配 ID。重新打开草稿，核对正文及标题，避免将本地输入当作落库成功。
-        guard let url: URL = wait(draft.platform == .aliyun ? 8 : 35, {
-            guard let url = current(draft)?.url, draft.id(url) != nil else { return nil }
+        guard let url: URL = wait(draft.platform == .aliyun ? 8 : 35, untilInterrupted: { target.interrupted }, {
+            guard active(), let url = document.url, draft.id(url) != nil, draft.id(url) == target.remoteId else { return nil }
             return url
         }), let id = draft.id(url) else {
-            if let id = readAliyunDraft(draft, since: started, from: document, in: chromeURL) {
+            if active(), let id = readAliyunDraft(draft, since: started, from: document, in: chromeURL) {
                 return Receipt(draft, "draft", id)
             }
             log.error("Could not verify a new draft ID in the editor or draft list")
-            return Receipt(draft, "pending", draft.remoteId)
+            return target.pending(.readback)
         }
         Thread.sleep(forTimeInterval: draft.platform == .zhihu ? 7 : 3)
-        guard current(draft)?.url == url, openEditor(url, in: chromeURL, from: document) else {
+        guard active(), document.url == url, openEditor(url, in: chromeURL, from: document) else {
             log.error("Could not reopen the saved editor")
-            return Receipt(draft, "pending", id)
+            return target.pending(.readback)
         }
-        let verified: Bool? = wait(30) {
+        let verified: AXUIElement? = wait(30) {
             guard let reloaded = current(draft), let address = reloaded.url, draft.id(address) == id, !CFEqual(reloaded, document),
-                  let result = Fields(reloaded, draft, verifying: true), result.title.text == draft.title,
-                  draft.matchesSavedBody(expected, result.body.text) else { return nil }
-            return true
+                  let result = Fields(reloaded, draft, verifying: true),
+                  result.verifiedBody(draft, expected: expected) != nil,
+                  let active = current(draft), CFEqual(active, reloaded), active.url.flatMap(draft.id) == id else { return nil }
+            return reloaded
         }
-        if verified != true { log.error("Draft readback did not match") }
-        return Receipt(draft, verified == true ? "draft" : "pending", id)
+        guard let verified else {
+            log.error("Draft readback did not match")
+            return target.pending(.readback)
+        }
+        continuation = (verified, draft.platform, ProcessInfo.processInfo.systemUptime)
+        return Receipt(draft, "draft", id)
     }
 }

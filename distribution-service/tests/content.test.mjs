@@ -3,8 +3,11 @@ import test from 'node:test'
 import { prepareArticle } from '../src/content.mjs'
 import { draftFailure } from '../src/draft-result.mjs'
 import { keepExternalLinkText } from '../src/wechat-links.mjs'
-import { matchesHeaderRule } from '../src/runtime.mjs'
+import { createRuntime, matchesHeaderRule } from '../src/runtime.mjs'
+import { CSDNAdapter } from '../.upstream/packages/core/src/adapters/platforms/csdn.ts'
+import { setLoggerConfig } from '../.upstream/packages/core/src/lib/logger.ts'
 
+setLoggerConfig({ enabled: false })
 const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII='
 
 test('只移除正文中的留白标记，并保留代码与公式', async () => {
@@ -147,4 +150,42 @@ test('公众号公式转为平台图片，不留下原始 LaTeX', async () => {
 test('Header 规则只匹配指定平台地址', () => {
   assert.equal(matchesHeaderRule('*://bizapi.csdn.net/*', 'https://bizapi.csdn.net/blog'), true)
   assert.equal(matchesHeaderRule('*://bizapi.csdn.net/*', 'https://evil.example/blog'), false)
+})
+
+test('CSDN 正文和封面上传签名、文件名与图片格式一致，原始字节不变', async () => {
+  const adapter = new CSDNAdapter()
+  const suffixes = []
+  const files = []
+  await adapter.init({ async fetch(url, options) {
+    if (url.endsWith('/image/direct/upload/signature')) {
+      suffixes.push(JSON.parse(options.body).imageSuffix)
+      return Response.json({ code: 200, data: { host: 'https://upload.example.org', customParam: {} } })
+    }
+    files.push(options.body.get('file'))
+    return Response.json({ code: 200, data: { imageUrl: 'https://cdn.example.org/' + files.length } })
+  } })
+  const cover = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+  const result = await prepareArticle({ markdown: '![图](' + pixel + ')', cover }, adapter, 'csdn')
+  assert.deepEqual(suffixes, ['png', 'gif'])
+  assert.deepEqual(files.map(file => [file.name, file.type]), [['image.png', 'image/png'], ['image.gif', 'image/gif']])
+  assert.deepEqual(Buffer.from(await files[0].arrayBuffer()), Buffer.from(pixel.split(',')[1], 'base64'))
+  assert.deepEqual(Buffer.from(await files[1].arrayBuffer()), Buffer.from(cover.split(',')[1], 'base64'))
+  assert.ok(result.article.markdown.includes('https://cdn.example.org/1'))
+  assert.equal(result.coverUrl, 'https://cdn.example.org/2')
+})
+
+test('CSDN 拒绝上传授权时不退回外链，也不把登录异常当作封面失败', async t => {
+  const adapter = new CSDNAdapter()
+  const source = 'https://93.184.216.34/image.png'
+  const fetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', url => !String(url).startsWith('data:')
+    ? new Response('test', { headers: { 'content-type': 'image/png' } })
+    : fetch(url))
+  for (const [status, body] of [[401, ''], [200, '{"code":403}'], [200, '{"code":500,"message":"请先登录"}']]) {
+    await adapter.init(createRuntime({ async fetch() {
+      return { status: () => status, body: () => body, headersArray: () => [], statusText: () => '', dispose() {} }
+    } }))
+    await assert.rejects(prepareArticle({ markdown: '![正文](' + source + ')' }, adapter, 'csdn'), /登录/)
+    await assert.rejects(prepareArticle({ markdown: '正文', cover: source }, adapter, 'csdn'), /登录/)
+  }
 })

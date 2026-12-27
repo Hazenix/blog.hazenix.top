@@ -73,7 +73,8 @@ final class Listener {
             reply(connection, "400 Bad Request", Data()); return
         }
         guard !busy, !seen.contains(draft.taskId) else { reply(connection, "409 Conflict", Data()); return }
-        guard ChromeAccess.allowed(), draft.valid else { finish(connection, Receipt(draft, "failed")); return }
+        guard draft.valid else { finish(connection, Receipt(draft, "failed", reason: .invalid)); return }
+        guard ChromeAccess.allowed() else { finish(connection, Receipt(draft, "failed", reason: .permission)); return }
         busy = true
         seen.insert(draft.taskId)
         DispatchQueue.global(qos: .userInitiated).async {

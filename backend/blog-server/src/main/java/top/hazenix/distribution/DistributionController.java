@@ -56,12 +56,12 @@ public class DistributionController {
         return Result.success(distributionService.beginChrome(articleId, platform));
     }
 
-    public record ChromeReceipt(java.util.UUID taskId, String state, String remoteId) {}
+    public record ChromeReceipt(java.util.UUID taskId, String state, String remoteId, String reason) {}
 
     @PostMapping("/articles/{articleId}/chrome/{platform}/result")
     public Result<Void> finishChrome(@PathVariable Long articleId, @PathVariable String platform,
                                      @RequestBody ChromeReceipt receipt) {
-        distributionService.finishChrome(articleId, platform, receipt.taskId(), receipt.state(), receipt.remoteId());
+        distributionService.finishChrome(articleId, platform, receipt.taskId(), receipt.state(), receipt.remoteId(), receipt.reason());
         return Result.success();
     }
 

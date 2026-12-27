@@ -116,3 +116,15 @@ test('失联、错稿和未确认的回执不能触发服务器重建或假报�
   })
   assert.deepEqual(receipt, { taskId: sample.taskId, state: 'draft', remoteId: sample.remoteId })
 })
+
+test('助手回执只转发已知的失败阶段，兼容旧助手且不透传页面内容', async () => {
+  const reply = (reason, state = 'pending') => writeDraft(sample, async () =>
+    Response.json({ taskId: sample.taskId, remoteId: sample.remoteId, state, reason }))
+  for (const reason of ['foreground', 'permission', 'invalid', 'editor', 'existing', 'title', 'body', 'save', 'readback']) {
+    assert.equal((await reply(reason)).reason, reason)
+  }
+  for (const reason of ['https://example.org', 'constructor', null, undefined, { body: '不应转发' }]) {
+    assert.equal((await reply(reason)).reason, undefined)
+  }
+  assert.equal((await reply('body', 'draft')).reason, undefined)
+})

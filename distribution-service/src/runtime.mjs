@@ -1,5 +1,20 @@
 import { randomUUID } from 'node:crypto'
 import { parseHTML } from 'linkedom'
+import { requiresLogin } from './draft-result.mjs'
+
+// Core 的 CSDN 适配器使用浏览器 FileReader；此处只补它需要的 data URI 能力。
+if (!globalThis.FileReader) {
+  globalThis.FileReader = class {
+    readAsDataURL(blob) {
+      blob.arrayBuffer().then(bytes => {
+        // CSDN 根据 URL 后缀签名，fetch 解码 data URI 时会忽略片段。
+        const suffix = blob.type === 'image/jpeg' ? 'jpg' : blob.type.split('/')[1]
+        this.result = `data:${blob.type};base64,${Buffer.from(bytes).toString('base64')}#.${suffix}`
+        this.onload?.()
+      }).catch(error => this.onerror?.(error))
+    }
+  }
+}
 
 export function matchesHeaderRule(pattern, url) {
   const expression = `^${pattern.split('*').map(part => part.replace(/[|\\{}()[\]^$+?.]/g, '\\$&')).join('.*')}$`
@@ -66,11 +81,20 @@ export function createRuntime(context, timeout = 60_000) {
       }
       const empty = [204, 205, 304].includes(response.status())
       try {
-        return new Response(empty ? null : await response.body(), {
+        const result = new Response(empty ? null : await response.body(), {
           status: response.status(),
           statusText: response.statusText(),
           headers: responseHeaders,
         })
+        // 上游把上传签名失败统一退回原图，需提前识别登录失效。
+        if (url === 'https://bizapi.csdn.net/resource-api/v1/image/direct/upload/signature') {
+          const signature = await result.clone().json().catch(() => null)
+          if ([401, 403].includes(result.status) || [401, 403].includes(Number(signature?.code)) ||
+            (signature?.code !== 200 && (requiresLogin(signature?.message) || requiresLogin(signature?.msg)))) {
+            throw new Error('请先登录 CSDN')
+          }
+        }
+        return result
       } finally {
         // 长文有多次图片请求，及时释放 Playwright 缓存的原始响应。
         await response.dispose()
