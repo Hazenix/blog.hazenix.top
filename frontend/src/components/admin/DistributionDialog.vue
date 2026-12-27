@@ -8,7 +8,9 @@
     <div v-else class="space-y-5">
       <section v-if="!readOnly">
         <h3 class="font-medium mb-2">目标平台</h3>
-        <el-alert v-if="localLogin || chrome.state !== 'unsupported'" :type="chrome.state === 'policy' ? 'warning' : 'info'" :closable="false" class="mb-3" :title="chromeHint" />
+        <el-alert v-if="unstarted.length" type="warning" :closable="false" class="mb-3"
+          :title="`本机分发暂停，${unstarted.map(platformName).join('、')}尚未开始。请核对下方结果，再继续分发。`" />
+        <el-alert v-else-if="localLogin || chrome.state !== 'unsupported'" :type="chrome.state === 'policy' ? 'warning' : 'info'" :closable="false" class="mb-3" :title="chromeHint" />
         <el-button v-if="localLogin" size="small" class="mb-2" :loading="refreshing" :disabled="submitting" @click="refreshAccounts">刷新连接状态</el-button>
         <div v-for="platform in platforms" :key="platform.id" class="flex items-center justify-between gap-3 py-2 border-b border-gray-200 dark:border-gray-700">
           <div class="flex items-center gap-3">
@@ -40,8 +42,6 @@
 
       <section>
         <h3 class="font-medium mb-2">各平台结果</h3>
-        <el-alert v-if="unstarted.length" type="warning" :closable="false"
-          :title="`本机分发暂停，${unstarted.map(platformName).join('、')}尚未开始。回到文章管理页后可继续分发。`" />
         <el-alert v-if="pollError" type="warning" title="获取分发结果失败，正在自动重试" :closable="false" />
         <el-empty v-if="!records.length" description="尚未分发" :image-size="70" />
         <div v-for="record in records" :key="record.platform" class="py-2 border-b border-gray-200 dark:border-gray-700">
@@ -151,7 +151,7 @@ const canSubmit = computed(() => ready.value && selectedIds.value.length > 0)
 const submitLabel = computed(() => {
   if (busy.value) return '分发中'
   if (dirty.value) return updating.value ? '保存设置并更新' : '保存设置并分发'
-  if (unstarted.value.length && selectedIds.value.every(id => unstarted.value.includes(id))) return '继续分发'
+  if (selectedIds.value.length && selectedIds.value.every(id => unstarted.value.includes(id))) return '继续分发'
   return updating.value ? '更新所选平台' : '一键分发'
 })
 // 关闭或切换文章时，让上一次弹窗的请求失效，尤其是延迟返回的草稿记录。
@@ -351,15 +351,17 @@ async function distribute(retryPlatform) {
       if (version !== generation) return
       if (!isSuccess(response) || !Array.isArray(response.data)) throw new Error('服务器任务未确认')
       records.value = response.data
+      unstarted.value = unstarted.value.filter(id => !server.includes(id))
     }
     // 编辑器占用前台，必须串行。已开始的任务即使关闭弹窗也要回写结果。
     let failed = false
     for (const [index, id] of local.entries()) {
-      if (version !== generation) return
+      let registered = false
       try {
         const task = await adminApi.beginChromeDraft(articleId, id)
         const { data } = task
         if (!isSuccess(task) || data?.platform !== id || !data.taskId) throw new Error('本机任务创建失败')
+        registered = true
         if (version === generation) {
           records.value = [...records.value.filter(row => row.platform !== id), { platform: id, state: 'chrome' }]
         }
@@ -369,11 +371,11 @@ async function distribute(retryPlatform) {
         failed = !isSuccess(result) || receipt.state !== 'draft'
       } catch { failed = true }
       if (version !== generation) return
-      unstarted.value = unstarted.value.filter(platform => platform !== id)
+      if (registered) unstarted.value = unstarted.value.filter(platform => platform !== id)
       if (failed) {
         // 失去原编辑器后不能从其他标签继续写稿。只保留尚未提交的平台，避免再次覆盖。
         if (!retryPlatform) {
-          unstarted.value = local.slice(index + 1)
+          unstarted.value = local.slice(registered ? index + 1 : index)
           for (const platform of ids) selected[platform] = unstarted.value.includes(platform)
         }
         break
@@ -384,6 +386,7 @@ async function distribute(retryPlatform) {
     if (!isSuccess(response) || !Array.isArray(response.data)) throw new Error('分发结果未确认')
     records.value = response.data
     schedulePoll(version)
+    if (local.some(id => !records.value.some(record => record.platform === id && record.state === 'draft'))) failed = true
     if (failed) ElMessage.warning('部分本机任务未确认，请核对各平台结果')
     else ElMessage.success(local.length ? '本机草稿已保存，请查看各平台结果' : '已加入分发队列，正在保存平台草稿')
   } catch {

@@ -45,6 +45,8 @@ try {
         return reply(null)
       }
       posts.push(platform)
+      // 第一次登记失败，助手还没收到稿件。下次继续必须包含这个平台。
+      if (posts.length === 2) return route.fulfill({ json: { code: 'B00001' } })
       return reply({ ...article, platform, taskId: randomUUID(), markdown: '正文', sourceUrl: origin + '/article/8' })
     }
     if (path.endsWith('/distribution/articles/8')) {
@@ -64,21 +66,23 @@ try {
   await page.goto(origin + '/admin/articles')
   await click('同步')
   await click('一键分发')
-  await page.getByText(/尚未开始/).waitFor()
+  await page.getByText(/知乎、阿里云开发者社区、微信公众号尚未开始/).waitFor({ timeout: 4000 })
+  await click('继续分发')
+  await page.getByText(/暂停，阿里云开发者社区、微信公众号尚未开始/).waitFor()
   assert.equal(records.get('zhihu').reason, 'foreground')
-  assert.deepEqual(posts, [['csdn', 'juejin'], 'zhihu'])
+  assert.deepEqual(posts, [['csdn', 'juejin'], 'zhihu', 'zhihu'])
   await click('继续分发')
   await click('仅重试CSDN')
   await click('取消')
-  assert.deepEqual(posts, [['csdn', 'juejin'], 'zhihu', 'aliyun', 'weixin'])
+  assert.deepEqual(posts, [['csdn', 'juejin'], 'zhihu', 'zhihu', 'aliyun', 'weixin'])
   assert.equal(records.get('weixin').state, 'draft')
   await click('仅重试CSDN')
   const retry = page.waitForResponse(response => response.request().method() === 'POST' &&
     response.url().endsWith('/distribution/articles/8'))
   await click('继续同步')
   await retry
-  assert.deepEqual(posts, [['csdn', 'juejin'], 'zhihu', 'aliyun', 'weixin', ['csdn']])
-  console.log('PASS 本机中断、继续分发、取消覆盖、仅重试 CSDN')
+  assert.deepEqual(posts, [['csdn', 'juejin'], 'zhihu', 'zhihu', 'aliyun', 'weixin', ['csdn']])
+  console.log('PASS 登记失败、本机中断、继续分发、取消覆盖、仅重试 CSDN')
 } finally {
   await browser.close()
 }
