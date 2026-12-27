@@ -1,3 +1,9 @@
+export function imageUploadError(file) {
+  if (!file.type.startsWith('image/')) return '只能上传图片文件!'
+  if (!file.size) return '图片文件为空，请重新选择!'
+  if (file.size >= 10 * 1024 * 1024) return '图片大小不能超过 10MB!'
+}
+
 // 只读 Toast UI 已解析的节点，不把 HTML 或预览结果写回 Markdown。
 function* descendants(root) {
   const walker = root.walker()
@@ -78,7 +84,7 @@ function formatDocument(doc, root, Decoration) {
 }
 
 // 行号和列号从 1 开始。表格跨行，光标进入任一单元格时展开整个表格。
-export function articleLiveEditing({ instance, pmState: { Plugin }, pmView: { Decoration, DecorationSet } }, { onUnavailable }) {
+export function articleLiveEditing({ instance, pmState: { Plugin, Selection }, pmView: { Decoration, DecorationSet } }, { onUnavailable }) {
   let previousDoc, formatted
   let loading = true
   instance.on('load', () => {
@@ -101,6 +107,15 @@ export function articleLiveEditing({ instance, pmState: { Plugin }, pmView: { De
           class: instance.toastMark?.getRootNode ? 'live-markdown' : ''
         }),
         handleDOMEvents: {
+          drop(view, event) {
+            const image = Array.from(event.dataTransfer?.files ?? []).find(file => file.type.startsWith('image/'))
+            if (!image || imageUploadError(image)) return false
+            // Toast UI 上传时读取当前选区，先将光标放到图片实际落点。
+            const hit = view.posAtCoords({ left: event.clientX, top: event.clientY })
+            const position = hit?.pos ?? view.state.selection.to
+            view.dispatch(view.state.tr.setSelection(Selection.near(view.state.doc.resolve(position))))
+            return false
+          },
           mousedown(view, event) {
             const target = event.target.closest('[data-line]')
             if (!target) return false

@@ -316,7 +316,7 @@ import { isSuccess, getUrlFromResponse } from '@/utils/helpers'
 import { buildApiURL } from '@/utils/apiConfig'
 import { getToken } from '@/utils/auth'
 import { adminApi } from '@/api/admin'
-import { articleLiveEditing } from '@/utils/articleLiveEditing'
+import { articleLiveEditing, imageUploadError } from '@/utils/articleLiveEditing'
 import { useThemeStore } from '@/stores/theme'
 import Editor from '@toast-ui/editor'
 import '@toast-ui/editor/dist/i18n/zh-cn'
@@ -525,22 +525,9 @@ const initEditor = () => {
 
 // 图片上传前验证
 const beforeImageUpload = (file) => {
-  const isImage = file.type.startsWith('image/')
-  const isLt10M = file.size / 1024 / 1024 < 10
-
-  if (!isImage) {
-    ElMessage.error('只能上传图片文件!')
-    return false
-  }
-  if (!file.size || file.size <= 0) {
-    ElMessage.error('图片文件为空，请重新选择!')
-    return false
-  }
-  if (!isLt10M) {
-    ElMessage.error('图片大小不能超过 10MB!')
-    return false
-  }
-  return true
+  const error = imageUploadError(file)
+  if (error) ElMessage.error(error)
+  return !error
 }
 
 // 图片上传成功

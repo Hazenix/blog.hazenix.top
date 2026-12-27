@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer'
 import { createServer } from 'vite'
 
@@ -220,7 +221,24 @@ test('从链接两侧删除空格时保留链接标记', async t => {
   assert.equal(await body.evaluate(node => node.innerText), '引用[文档](/home)这边')
 })
 
-test('图片上传期间全选正文，上传完成仍插入到原来的位置', async t => {
+test('拖入非图片或空图片时保留原选区', async t => {
+  const page = await openEditor(t, { content: '不要替换选区' })
+  const body = await page.$('[aria-label="文章正文"]')
+  await body.focus()
+  await shortcut(page, 'a')
+  await page.waitForFunction(() => getSelection().toString() === '不要替换选区')
+  for (const type of ['text/plain', 'image/png']) {
+    await body.evaluate((node, type) => {
+      const dataTransfer = new DataTransfer()
+      dataTransfer.items.add(new File([], 'empty', { type }))
+      node.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }))
+    }, type)
+    assert.equal(await page.evaluate(() => getSelection().toString()), '不要替换选区')
+  }
+  await page.waitForSelector('::-p-text(图片文件为空)')
+})
+
+test('光标在段首，把图片拖到段尾，上传期间全选正文也不改变落点', async t => {
   let upload
   const page = await openEditor(t, {
     content: '这一段必须保留',
@@ -232,21 +250,28 @@ test('图片上传期间全选正文，上传完成仍插入到原来的位置',
   })
   const body = await page.$('[aria-label="文章正文"]')
   await body.focus()
-  await page.keyboard.press('End')
-  await page.waitForFunction(() => getSelection().anchorOffset === '这一段必须保留'.length)
+  await page.keyboard.press('Home')
   const started = page.waitForRequest(req => req.url().endsWith('/api/common/upload'))
-  await body.evaluate(node => {
-    const dataTransfer = new DataTransfer()
-    dataTransfer.items.add(new File(['test'], 'upload.png', { type: 'image/png' }))
-    node.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }))
+  const point = await body.evaluate(node => {
+    const range = document.createRange()
+    range.selectNodeContents(node.firstElementChild)
+    const { right, top, height } = range.getBoundingClientRect()
+    return { x: right - 1, y: top + height / 2 }
   })
+  const session = await page.createCDPSession()
+  const file = fileURLToPath(new URL('../public/avatar.webp', import.meta.url))
+  for (const type of ['dragEnter', 'dragOver', 'drop']) {
+    await session.send('Input.dispatchDragEvent', {
+      type, ...point, data: { items: [], files: [file], dragOperationsMask: 1 }
+    })
+  }
   await started
   await shortcut(page, 'a')
   await page.waitForFunction(() => getSelection().toString() === '这一段必须保留')
   await upload.respond({ contentType: 'application/json', body: JSON.stringify({ code: '200', data: '/avatar.webp' }) })
-  await page.waitForSelector('[aria-label="文章正文"] img[alt="upload.png"]')
+  await page.waitForSelector('[aria-label="文章正文"] img[alt="avatar.webp"]')
   await page.locator('::-p-text(Markdown 源码)').click()
-  assert.equal(await body.evaluate(node => node.innerText), '这一段必须保留![upload.png](/avatar.webp)')
+  assert.equal(await body.evaluate(node => node.innerText), '这一段必须保留![avatar.webp](/avatar.webp)')
 })
 
 test('工具栏加粗选区后，发布按钮提交 Markdown 和发布状态', async t => {
