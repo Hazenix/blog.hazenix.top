@@ -15,6 +15,8 @@ import net.sourceforge.pinyin4j.format.exception.BadHanyuPinyinOutputFormatCombi
  */
 public final class SlugUtils {
 
+    // 与编辑器和 ArticleDTO 的限制一致。
+    private static final int MAX_LENGTH = 100;
     private static final HanyuPinyinOutputFormat PINYIN_FORMAT = new HanyuPinyinOutputFormat();
 
     static {
@@ -24,6 +26,12 @@ public final class SlugUtils {
     }
 
     private SlugUtils() {}
+
+    // 中英文混排时优先用多个英文关键词，单个词信息不足时保留完整标题。
+    public static String suggest(String title) {
+        String keywords = generate(title.replaceAll("[^a-zA-Z0-9]+", " "));
+        return keywords != null && keywords.matches(".*[a-z].*-.*[a-z].*") ? keywords : generate(title);
+    }
 
     /**
      * 从标题生成 URL 友好的 slug。
@@ -71,11 +79,13 @@ public final class SlugUtils {
         if (slug.isEmpty()) {
             return null;
         }
-        // 限制长度，避免 URL 过长
-        if (slug.length() > 120) {
-            slug = slug.substring(0, 120).replaceAll("-$", "");
-        }
-        return slug;
+        slug = truncate(slug, MAX_LENGTH);
+        // 纯数字路径会被识别为文章 ID。
+        return slug.matches("[0-9]+") ? truncate("article-" + slug, MAX_LENGTH) : slug;
+    }
+
+    private static String truncate(String slug, int limit) {
+        return slug.length() <= limit ? slug : slug.substring(0, limit).replaceAll("-+$", "");
     }
 
     /**
@@ -95,8 +105,8 @@ public final class SlugUtils {
         int suffix = 2;
         String candidate;
         do {
-            candidate = baseSlug + "-" + suffix;
-            suffix++;
+            String ending = "-" + suffix++;
+            candidate = truncate(baseSlug, MAX_LENGTH - ending.length()) + ending;
         } while (existsFn.test(candidate) && suffix < 1000);
         return candidate;
     }

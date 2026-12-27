@@ -24,6 +24,7 @@ import top.hazenix.service.ArticleService;
 import top.hazenix.service.DeepSeekService;
 import top.hazenix.service.PrerenderNotifyService;
 import top.hazenix.service.impl.ArticleServiceImpl;
+import top.hazenix.util.SlugUtils;
 import top.hazenix.vo.ArticleDetailVO;
 import top.hazenix.vo.ArticleShortVO;
 
@@ -186,16 +187,22 @@ public class ArticleController {
      * AI 生成文章 slug（DeepSeek）
      */
     @PostMapping("/slug/generate")
-    public Result generateSlug(@RequestBody Map<String, String> body) {
+    public Result<String> generateSlug(@RequestBody Map<String, String> body) {
         String title = body.get("title");
         if (title == null || title.isBlank()) {
-            return Result.error(top.hazenix.constant.ErrorCode.A02002, "标题不能为空");
+            return Result.error(ErrorCode.A02002, "标题不能为空");
         }
         String slug = deepSeekService.generateSlug(title);
-        if (slug == null) {
-            return Result.error(top.hazenix.constant.ErrorCode.A04001, "AI 生成失败，请稍后重试");
+        if (slug != null) {
+            return Result.success(slug);
         }
-        return Result.success(slug);
+        String suggestion = SlugUtils.suggest(title);
+        if (suggestion == null) {
+            return Result.error(ErrorCode.A04001, "无法从标题生成 URL，请手动填写");
+        }
+        Result<String> result = Result.success(suggestion);
+        result.setMsg("AI 暂不可用，已根据标题生成 URL");
+        return result;
     }
 
 

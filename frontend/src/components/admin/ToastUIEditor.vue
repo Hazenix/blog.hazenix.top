@@ -280,7 +280,7 @@
                 />
                 <el-button
                   :loading="aiSlugLoading"
-                  :disabled="!form.title"
+                  :disabled="!form.title.trim()"
                   @click="handleGenerateSlug"
                   size="default"
                 >
@@ -922,19 +922,22 @@ const handleFolderImport = async (event) => {
 
 // AI 生成 slug
 const handleGenerateSlug = async () => {
-  if (!form.title) return
+  const { title, slug } = form
+  if (!title.trim() || aiSlugLoading.value) return
   aiSlugLoading.value = true
   try {
-    const res = await adminApi.generateSlug(form.title)
-    const slug = res?.data || res
-    if (slug && typeof slug === 'string') {
-      form.slug = slug
-      ElMessage.success('AI 已生成英文 slug')
-    } else {
-      ElMessage.error('AI 生成失败，请重试')
+    const res = await adminApi.generateSlug(title)
+    // 请求期间可能已改标题或手填 URL。
+    if (form.title !== title || form.slug !== slug) return
+    if (res?.code !== '200' || typeof res.data !== 'string' || !res.data.trim()) {
+      ElMessage.error(res?.msg || '无法生成 URL，请手动填写')
+      return
     }
+    form.slug = res.data
+    if (res.msg) ElMessage.info(res.msg)
+    else ElMessage.success('AI 已生成英文 URL')
   } catch {
-    ElMessage.error('AI 生成失败，请检查网络')
+    ElMessage.error('URL 生成请求失败，请稍后重试或手动填写')
   } finally {
     aiSlugLoading.value = false
   }
@@ -1128,19 +1131,6 @@ watch(() => props.article, (newArticle) => {
     }
   }
 }, { deep: true, immediate: false })
-
-// 自动填充 slug：标题变更时，若 slug 为空则用拼音提示（后端负责最终生成）
-watch(() => form.title, () => {
-  if (!form.slug && form.title) {
-    // 前端仅做简单提示：去掉特殊字符、空格转连字符
-    const hint = form.title
-      .toLowerCase()
-      .replace(/[^\w\s一-龥-]/g, '')
-      .replace(/\s+/g, '-')
-      .substring(0, 80)
-    form.slug = hint
-  }
-})
 
 // 初始化
 onMounted(async () => {
