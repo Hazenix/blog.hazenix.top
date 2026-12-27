@@ -154,13 +154,15 @@ struct Draft: Codable {
         value.isEmpty || (platform == .weixin && value.allSatisfy(\.isWhitespace))
     }
 
+    private static let weixinTitlePrompt = "请在这里输入标题\n"
+
     func isBlankTitle(_ value: String) -> Bool {
-        isBlankField(value) || (platform == .weixin && value == "请在这里输入标题\n")
+        isBlankField(value) || (platform == .weixin && value == Self.weixinTitlePrompt)
     }
 
     // 微信将两个占位提示和段尾换行一并暴露为 AXValue。只认成对的完整提示。
     func isBlankEditor(title: String, body: String) -> Bool {
-        if platform == .weixin && title == "请在这里输入标题\n" && body == "从这里开始写正文\n" { return true }
+        if platform == .weixin && title == Self.weixinTitlePrompt && body == "从这里开始写正文\n" { return true }
         return isBlankField(title) && body.allSatisfy(\.isWhitespace)
     }
 
@@ -168,9 +170,15 @@ struct Draft: Codable {
         value == title || (platform == .weixin && value == title + "\n")
     }
 
-    // 知乎新版写文章页可能省略标题提示。只接受唯一一对文本区，第一项必须是空白标题。
-    func canUseBlankTitle(hasBodyHint: Bool, areaCount: Int, label: String, value: String) -> Bool {
-        platform == .zhihu && remoteId == nil && hasBodyHint && areaCount == 2 && label.isEmpty && value.isEmpty
+    // 编辑器重建后也要拒绝多余的文本区和相互矛盾的提示。
+    func acceptsFieldPair(titles: [String], bodies: [String]) -> Bool {
+        guard titles.count == 1, bodies.count == 1 else { return false }
+        return !["摘要", "作者", "正文"].contains(where: titles[0].contains) &&
+            !["摘要", "作者", "标题"].contains(where: bodies[0].contains)
+    }
+
+    func canUseBlankTitle(hasBodyHint: Bool, label: String, value: String) -> Bool {
+        platform == .zhihu && remoteId == nil && hasBodyHint && label.isEmpty && value.isEmpty
     }
 
     // 已填写的标题框在辅助功能树中可能只给出实际标题，不再显示 placeholder。

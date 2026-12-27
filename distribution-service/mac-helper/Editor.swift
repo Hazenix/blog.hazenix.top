@@ -39,6 +39,7 @@ private extension AXUIElement {
         return (value as! AXUIElement)
     }
 
+    var domID: String { attribute("AXDOMIdentifier") as? String ?? "" }
     var role: String { attribute("AXRole") as? String ?? "" }
     var label: String {
         for key in ["AXPlaceholderValue", "AXTitle", "AXDescription"] {
@@ -99,45 +100,55 @@ private struct Fields {
 
     init?(_ document: AXUIElement, _ draft: Draft, verifying: Bool = false) {
         // 新版公众号把无标签标题放在作者框前，正文单独放在 UEditor 中。
-        if draft.platform == .weixin,
-           let article = document.first({ $0.attribute("AXDOMIdentifier") as? String == "js_appmsg_editor" }),
-           let editor = article.first({ $0.attribute("AXDOMIdentifier") as? String == "ueditor_0" }) {
+        if draft.platform == .weixin, let article = document.first({ $0.domID == "js_appmsg_editor" }) {
             var titles: [AXUIElement] = []
             let author = article.first { node in
                 if node.role == "AXTextArea" { titles.append(node) }
-                return node.attribute("AXDOMIdentifier") as? String == "author"
+                return node.domID == "author"
             }
-            guard author != nil, titles.count == 1,
-                  let text = editor.first({ $0.role == "AXTextArea" }), !CFEqual(text, titles[0]) else { return nil }
+            guard author != nil, let editor = article.first({ $0.domID == "ueditor_0" }) else { return nil }
+            var bodies: [AXUIElement] = []
+            _ = editor.first { node in
+                if node.role == "AXTextArea" { bodies.append(node) }
+                return bodies.count > 1
+            }
+            guard draft.acceptsFieldPair(titles: titles.map(\.label), bodies: bodies.map(\.label)),
+                  !CFEqual(titles[0], bodies[0]) else { return nil }
             self.title = titles[0]
-            self.body = text
+            self.body = bodies[0]
             return
         }
-        var areas: [AXUIElement] = []
-        var hasBodyHint = false
-        let labeled = document.first({ node in
-            if draft.platform == .zhihu && draft.remoteId == nil && !verifying {
-                if node.role == "AXTextArea" { areas.append(node) }
-                if areas.count == 1 && node.role == "AXStaticText" && node.staticText == "请输入正文" { hasBodyHint = true }
+        if draft.platform == .zhihu {
+            var fields: [AXUIElement] = []
+            var hasBodyHint = false
+            _ = document.first { node in
+                if node.role == "AXTextArea" || (node.role == "AXTextField" &&
+                    draft.matchesTitle(role: node.role, label: node.label, value: node.text, verifying: verifying)) {
+                    fields.append(node)
+                }
+                if fields.count == 1 && node.role == "AXStaticText" && node.staticText == "请输入正文" { hasBodyHint = true }
+                return fields.count > 2
             }
-            if draft.platform == .weixin, ["AXTextArea", "AXTextField"].contains(node.role),
-               let id = node.attribute("AXDOMIdentifier") as? String, ["title", "js_title_place"].contains(id) { return true }
-            return draft.matchesTitle(role: node.role, label: node.label, value: node.text, verifying: verifying)
-        })
-        if labeled == nil, let first = areas.first, let last = areas.last, last.label.isEmpty,
-           draft.canUseBlankTitle(hasBodyHint: hasBodyHint, areaCount: areas.count, label: first.label, value: first.text) {
+            guard let first = fields.first,
+                  draft.acceptsFieldPair(titles: [first.label], bodies: fields.dropFirst().map(\.label)),
+                  draft.matchesTitle(role: first.role, label: first.label, value: first.text, verifying: verifying) ||
+                  (!verifying && draft.canUseBlankTitle(hasBodyHint: hasBodyHint, label: first.label, value: first.text))
+            else { return nil }
             self.title = first
-            self.body = last
+            self.body = fields[1]
             return
         }
-        guard let title = labeled else { return nil }
+        guard let title = document.first({ node in
+            if draft.platform == .weixin, ["AXTextArea", "AXTextField"].contains(node.role),
+               ["title", "js_title_place"].contains(node.domID) { return true }
+            return draft.matchesTitle(role: node.role, label: node.label, value: node.text, verifying: verifying)
+        }) else { return nil }
         var foundTitle = false
         guard let body = document.first({ node in
             if CFEqual(node, title) { foundTitle = true; return false }
             guard foundTitle, node.role == "AXTextArea", !node.label.contains("摘要") else { return false }
             if draft.platform == .weixin {
-                let id = node.attribute("AXDOMIdentifier") as? String ?? ""
-                return !["author", "js_description", "digest"].contains(id) && !node.label.contains("作者")
+                return !["author", "js_description", "digest"].contains(node.domID) && !node.label.contains("作者")
             }
             return true
         }) else { return nil }
@@ -192,11 +203,10 @@ final class Editor {
         // 阿里云更新时 AXPress 会返回成功但保留旧正文。只对已聚焦的「存为草稿」按一次空格。
         guard button.attribute("AXEnabled") as? Bool == true, active(),
               AXUIElementSetAttributeValue(button, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else { return false }
-        return wait(2) {
-            guard active(), let focused = app?.element("AXFocusedUIElement"), CFEqual(button, focused),
-                  draft.matchesSave(role: focused.role, label: focused.label), active() else { return nil }
-            return sendKey(kVK_Space, modifiers: [])
-        } == true
+        Thread.sleep(forTimeInterval: 0.3)
+        guard active(), let focused = app?.element("AXFocusedUIElement"), CFEqual(button, focused),
+              draft.matchesSave(role: focused.role, label: focused.label), active() else { return false }
+        return sendKey(kVK_Space, modifiers: [])
     }
 
     private func paste(_ content: String, into key: KeyPath<Fields, AXUIElement>, original: String,
@@ -377,6 +387,16 @@ final class Editor {
             return target.pending(.body)
         }
 
+        // 阿里云要在正文失焦后才提交变更，直接保存可能仍写入旧值。
+        if draft.platform == .aliyun {
+            guard active(), let current = Fields(document, draft, verifying: true),
+                  draft.hasTitle(current.title.text), active(),
+                  AXUIElementSetAttributeValue(current.title, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
+                  wait(2, { () -> Bool? in
+                      guard active(), let focused = app?.element("AXFocusedUIElement") else { return nil }
+                      return CFEqual(focused, current.title) ? true : nil
+                  }) == true else { return target.pending(.body) }
+        }
         // 粘贴会重建正文控件。等同一页的标题和正文稳定后再读取，不能继续使用旧节点。
         Thread.sleep(forTimeInterval: 1.2)
         let expected: String? = wait(10, untilInterrupted: { target.interrupted }) {
@@ -393,6 +413,13 @@ final class Editor {
                 log.error("Could not confirm or save the draft")
                 return target.pending(.save)
             }
+        }
+        if draft.platform == .aliyun {
+            let acknowledged = wait(5, untilInterrupted: { target.interrupted }) {
+                guard active() else { return nil as AXUIElement? }
+                return document.first { $0.role == "AXStaticText" && $0.staticText == "保存草稿成功" }
+            }
+            if acknowledged == nil { log.error("No Aliyun confirmation before draft readback") }
         }
         // 第一次保存会由网站分配 ID。重新打开草稿，核对正文及标题，避免将本地输入当作落库成功。
         guard let url: URL = wait(draft.platform == .aliyun ? 8 : 35, untilInterrupted: { target.interrupted }, {
