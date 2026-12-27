@@ -4,6 +4,13 @@ let expires = 0
 
 export async function juejinOptions(fetcher = fetch) {
   if (Date.now() < expires) return cached
+  // 首次加载各平台适配器可能占满请求时间。只补查缺失的列表一次。
+  await loadOptions(fetcher)
+  if (!cached.categories || !cached.tags) await loadOptions(fetcher, cached)
+  return cached
+}
+
+async function loadOptions(fetcher, available = {}) {
   const signal = AbortSignal.timeout(3500)
   async function query(path, project, body) {
     const response = await fetcher('https://api.juejin.cn/tag_api/v1/' + path, {
@@ -17,9 +24,11 @@ export async function juejinOptions(fetcher = fetch) {
     if (items.length) return items
   }
   const [categories, tags] = await Promise.all([
-    query('query_category_briefs', item => ({ value: item.category_id, label: item.category_name })).catch(() => null),
+    available.categories || query('query_category_briefs', item => ({
+      value: item.category_id, label: item.category_name,
+    })).catch(() => null),
     // shortcut: 目前一页可取全量标签，超过 1000 个时需按 cursor 翻页。
-    query('query_tag_list', item => ({
+    available.tags || query('query_tag_list', item => ({
       value: item.tag_id,
       label: typeof item.tag?.tag_name === 'string' ? item.tag.tag_name.trim() : '',
       alias: typeof item.tag?.tag_alias === 'string' ? item.tag.tag_alias : '',
@@ -27,5 +36,4 @@ export async function juejinOptions(fetcher = fetch) {
   ])
   cached = { categories: categories || cached.categories, tags: tags || cached.tags }
   if (categories && tags) expires = Date.now() + 3_600_000
-  return cached
 }

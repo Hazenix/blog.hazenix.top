@@ -26,11 +26,16 @@ test('掘金选项保留长 ID 和搜索别名，单个接口失败不丢失另�
   const category = { category_id: '7000000000000000001', category_name: '后端' }
   const tag = { tag_id: '7000000000000000002', tag: { tag_name: 'Vue.js ', tag_alias: 'Vue' }, user_interact: {} }
   const get = async () => Response.json({ err_no: 0, data: [category] })
-  const partial = await juejinOptions((url, init) => init.method ? Promise.reject(new Error('timeout')) : get())
+  const unavailable = () => Promise.reject(new Error('timeout'))
+  const partial = await juejinOptions((url, init) => init.method ? unavailable() : get())
   assert.deepEqual(partial.categories, [{ value: category.category_id, label: '后端' }])
   assert.equal(partial.tags, undefined)
-  const complete = await juejinOptions((url, init) => init.method
-    ? Response.json({ err_no: 0, data: [tag, { ...tag, tag_id: 1 }] }) : get())
+  let requests = 0
+  const complete = await juejinOptions((url, init) => {
+    if (!init.method) return get()
+    return ++requests === 1 ? unavailable() : Response.json({ err_no: 0, data: [tag, { ...tag, tag_id: 1 }] })
+  })
+  assert.equal(requests, 2)
   assert.deepEqual(complete.tags, [{ value: tag.tag_id, label: 'Vue.js', alias: 'Vue' }])
   assert.equal(await juejinOptions(() => assert.fail('不重复请求已缓存的选项')), complete)
 })
