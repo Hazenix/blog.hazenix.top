@@ -1,149 +1,30 @@
 <template>
   <div class="toast-ui-editor-container" :class="{ 'fullscreen-mode': isFullscreen }">
-    <!-- 面包屑导航 -->
-    <div v-show="!isFullscreen" class="mb-4">
-      <nav class="flex" aria-label="Breadcrumb">
-        <ol class="inline-flex items-center space-x-1 md:space-x-3">
-          <li class="inline-flex items-center">
-            <router-link to="/admin/articles" class="text-gray-700 hover:text-blue-600 dark:text-gray-300 dark:hover:text-blue-400">
-              文章
-            </router-link>
-          </li>
-          <li>
-            <div class="flex items-center">
-              <svg class="w-6 h-6 text-gray-400" fill="currentColor" viewBox="0 0 20 20">
-                <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd"></path>
-              </svg>
-              <span class="ml-1 text-gray-500 md:ml-2 dark:text-gray-400">
-                {{ isEdit ? '编辑文章' : '新建文章' }}
-              </span>
-            </div>
-          </li>
-        </ol>
-      </nav>
-    </div>
-
-    <!-- 页面标题 -->
-    <div v-show="!isFullscreen" class="mb-6">
-      <h1 class="text-3xl font-bold text-gray-900 dark:text-white">
-        {{ isEdit ? '编辑文章' : '新建文章' }}
-      </h1>
-      <p class="text-gray-600 dark:text-gray-400 mt-2">
-        {{ isEdit ? '修改您的文章内容' : '每一次的雕琢都是成就完美的作品哇' }}
-      </p>
-    </div>
-
-    <div class="grid grid-cols-1 lg:grid-cols-4" :class="{ 'lg:grid-cols-1 gap-0': isFullscreen, 'gap-8': !isFullscreen }">
-      <!-- 左侧：编辑器 -->
-      <div class="lg:col-span-3" :class="{ 'lg:col-span-1 space-y-0 w-full': isFullscreen, 'space-y-6': !isFullscreen }">
-        <!-- 分类选择 -->
-        <div v-show="!isFullscreen" class="bg-white dark:bg-gray-800 rounded-lg shadow-sm p-6">
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
-            <el-icon class="mr-2"><Folder /></el-icon>
-            *选择分类:
-          </label>
-          <div class="flex items-center space-x-3">
-            <el-select 
-              v-model="form.categoryId" 
-              placeholder="选择分类" 
-              class="flex-1"
-              size="large"
-            >
-              <el-option
-                v-for="category in categories"
-                :key="category.id"
-                :label="category.name"
-                :value="category.id"
-              />
-            </el-select>
-            <el-button type="text" class="text-blue-600 hover:text-blue-800" @click="showCreateCategoryDialog">
-              没有合适的分类?新建一个叭
-            </el-button>
-          </div>
+    <div class="article-layout">
+      <div class="writing-panel bg-white dark:bg-gray-800 rounded-lg shadow-sm">
+        <el-input
+          v-show="!isFullscreen"
+          v-model="form.title"
+          aria-label="文章标题"
+          placeholder="请输入文章标题"
+          class="article-title"
+          maxlength="100"
+          show-word-limit
+        />
+        <div class="flex items-center justify-between gap-2 px-3 py-2">
+          <el-radio-group v-model="mode" size="small" aria-label="编辑模式" @change="editor?.focus()">
+            <el-radio-button value="live">即时编辑</el-radio-button>
+            <el-radio-button value="source">Markdown 源码</el-radio-button>
+          </el-radio-group>
+          <el-button text :icon="FullScreen" @click="toggleFullscreen">
+            {{ isFullscreen ? '退出全屏' : '全屏' }}
+          </el-button>
         </div>
+        <div ref="editorRef" class="article-body" :class="{ 'live-mode': mode === 'live', 'toastui-editor-dark': theme.isDark }"></div>
 
-        <!-- 标题输入 -->
-        <div v-show="!isFullscreen" class="bg-white dark:bg-gray-800 rounded-lg shadow-sm p-6">
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
-            <el-icon class="mr-2"><EditPen /></el-icon>
-            *标题:
-          </label>
-          <el-input
-            v-model="form.title"
-            placeholder="请输入文章标题"
-            size="large"
-            maxlength="100"
-            show-word-limit
-            class="text-lg"
-          />
-        </div>
-
-        <!-- Toast UI Editor -->
-        <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm" :class="isFullscreen ? 'p-2 rounded-none shadow-none' : 'p-6'">
-            <div class="flex justify-between items-center mb-3" :class="isFullscreen ? 'px-2' : ''">
-                <label v-show="!isFullscreen" class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                <el-icon class="mr-2"><Edit /></el-icon>
-                *内容:
-                </label>
-                <div class="flex items-center space-x-2" :class="{ 'ml-auto': isFullscreen }">
-                  <!-- 预览模式切换 -->
-                  <div class="flex items-center space-x-1 bg-gray-100 dark:bg-gray-700 rounded-lg p-1">
-                    <button 
-                      @click="setPreviewMode('markdown')"
-                      :class="[
-                        'px-3 py-1 text-sm rounded-md transition-colors',
-                        previewMode === 'markdown' 
-                          ? 'bg-white dark:bg-gray-600 text-gray-900 dark:text-white shadow-sm' 
-                          : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
-                      ]"
-                    >
-                      Markdown
-                    </button>
-                    <button 
-                      @click="setPreviewMode('wysiwyg')"
-                      :class="[
-                        'px-3 py-1 text-sm rounded-md transition-colors',
-                        previewMode === 'wysiwyg' 
-                          ? 'bg-white dark:bg-gray-600 text-gray-900 dark:text-white shadow-sm' 
-                          : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
-                      ]"
-                    >
-                      WYSIWYG
-                    </button>
-                  </div>
-                  <el-button 
-                    type="text" 
-                    @click="toggleFullscreen"
-                    class="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-                  >
-                    <el-icon class="mr-1"><FullScreen /></el-icon>
-                    {{ isFullscreen ? '退出全屏' : '全屏编辑' }}
-                  </el-button>
-                </div>
-          </div>
-          
-          <!-- 编辑器容器 -->
-          <div class="border border-gray-300 dark:border-gray-600 rounded-lg overflow-hidden">
-            <div ref="editorRef" class="toast-ui-editor"></div>
-          </div>
-          
-          <!-- 导入选项 -->
-          <div v-show="!isFullscreen" class="mt-4 text-sm text-gray-600 dark:text-gray-400">
-            当然,你也可以选择从本地 markdown 文件导入
-            <el-button 
-              type="text" 
-              class="text-blue-600 hover:text-blue-800 ml-2"
-              @click="triggerFileUpload"
-            >
-              点击上传
-            </el-button>
-            <el-button type="text" class="text-blue-600 hover:text-blue-800 ml-2" @click="folderInputRef?.click()">
-              导入含图片的文件夹
-            </el-button>
-            <div class="mt-1 text-xs text-gray-500 dark:text-gray-500">
-              <el-icon class="mr-1"><InfoFilled /></el-icon>
-              本地图片请与 Markdown 放在同一文件夹内；外部图片请先复制到该文件夹的 assets 目录
-            </div>
+        <div v-show="!isFullscreen" class="px-4 py-2 border-t dark:border-gray-700">
+          <el-button link type="primary" @click="triggerFileUpload">导入 Markdown</el-button>
+          <el-button link type="primary" @click="folderInputRef?.click()">导入含图片的文件夹</el-button>
             <!-- 隐藏的文件输入 -->
             <input
               ref="fileInputRef"
@@ -153,20 +34,26 @@
               @change="handleFileImport"
             />
             <input ref="folderInputRef" type="file" webkitdirectory multiple style="display: none" @change="handleFolderImport" />
-          </div>
         </div>
       </div>
 
-      <!-- 右侧：设置 -->
       <div class="space-y-6" v-show="!isFullscreen">
-        <!-- 发布设置 -->
         <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm p-4">
           <h3 class="text-base font-medium text-gray-900 dark:text-gray-100 mb-3 flex items-center">
             <el-icon class="mr-2"><Setting /></el-icon>
             发布设置
           </h3>
-          
           <div class="space-y-3">
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label class="text-sm font-medium text-gray-700 dark:text-gray-300">分类 *</label>
+                <el-button link type="primary" @click="showCreateCategoryDialog">新建分类</el-button>
+              </div>
+              <el-select v-model="form.categoryId" placeholder="选择分类" class="w-full">
+                <el-option v-for="category in categories" :key="category.id" :label="category.name" :value="category.id" />
+              </el-select>
+            </div>
+
             <!-- 状态 -->
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -319,13 +206,8 @@
     </div>
 
     <!-- 操作按钮 -->
-    <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm mt-8" :class="isFullscreen ? 'p-3 rounded-none shadow-none mx-0' : 'p-6'">
-      <div class="flex justify-between items-center">
-        <div v-show="!isFullscreen" class="text-sm text-gray-500 dark:text-gray-400">
-          <el-icon class="mr-1"><InfoFilled /></el-icon>
-          保存草稿会自动保存您的编辑内容
-        </div>
-        <div class="flex space-x-3" :class="{ 'ml-auto': isFullscreen }">
+    <div class="article-actions bg-white dark:bg-gray-800 rounded-lg shadow-sm">
+        <div class="flex flex-wrap gap-2 justify-end">
           <el-button @click="$emit('cancel')" :size="isFullscreen ? 'default' : 'large'">
             <el-icon class="mr-2"><Close /></el-icon>
             取消
@@ -339,7 +221,6 @@
             {{ isPublished ? '更新文章' : '发布文章' }}
           </el-button>
         </div>
-      </div>
     </div>
 
     <!-- 新建分类对话框 -->
@@ -441,12 +322,16 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, shallowRef, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Upload, Folder, EditPen, Edit, FullScreen, InfoFilled, Setting, Search, Close, FolderOpened, Promotion } from '@element-plus/icons-vue'
+import { Upload, FullScreen, Setting, Search, Close, FolderOpened, Promotion } from '@element-plus/icons-vue'
 import { getToken } from '@/utils/auth'
 import { adminApi } from '@/api/admin'
+import { articleLiveEditing } from '@/utils/articleLiveEditing'
+import { useThemeStore } from '@/stores/theme'
 import Editor from '@toast-ui/editor'
+import '@toast-ui/editor/dist/i18n/zh-cn'
+import '@toast-ui/editor/dist/theme/toastui-editor-dark.css'
 import '@toast-ui/editor/dist/toastui-editor.css'
 import { batchProcessMarkdownImages, extractImageUrls, extractLocalImageUrls, uploadLocalMarkdownImages } from '@/utils/markdownImageProcessor'
 
@@ -465,11 +350,12 @@ const emit = defineEmits(['save', 'cancel'])
 const editorRef = ref()
 const fileInputRef = ref()
 const folderInputRef = ref()
-const editor = ref(null)
+const editor = shallowRef(null)
+const theme = useThemeStore()
 const saving = ref(false)
 const aiSlugLoading = ref(false)
 const isFullscreen = ref(false)
-const previewMode = ref('markdown') // 'markdown' 或 'wysiwyg'
+const mode = ref('live')
 
 // 分类相关
 const categories = ref([])
@@ -585,7 +471,7 @@ const initForm = () => {
       title: props.article.title || '',
       summary: props.article.summary || '',
       content: props.article.content || '',
-      status: String(props.article.status || '2'),
+      status: String(props.article.status ?? '2'),
       categoryId: props.article.categoryId || props.article.category?.id || '',
       tagIds: tagIds,
       coverImage: props.article.coverImage || '',
@@ -597,16 +483,6 @@ const initForm = () => {
       recommendLevel: props.article.recommendLevel ?? 3
     })
     
-    // 如果编辑器已初始化，更新编辑器内容
-    if (editor.value && form.content) {
-      nextTick(() => {
-        try {
-          editor.value.setMarkdown(form.content)
-        } catch (error) {
-          // console.error('设置编辑器内容失败:', error)
-        }
-      })
-    }
   } else {
     // 重置表单
     Object.assign(form, {
@@ -624,71 +500,35 @@ const initForm = () => {
       recommendLevel: 3
     })
     
-    // 清空编辑器内容
-    if (editor.value) {
-      nextTick(() => {
-        try {
-          editor.value.setMarkdown('')
-        } catch (error) {
-          // console.error('清空编辑器内容失败:', error)
-        }
-      })
-    }
   }
+  editor.value?.setMarkdown(form.content, false)
 }
 
-// 初始化编辑器
-const initEditor = async () => {
-  await nextTick()
-  
-  if (editorRef.value) {
-    try {
-      // 如果编辑器已存在，先销毁
-      if (editor.value) {
-        editor.value.destroy()
-        editor.value = null
-      }
-      
-      // 清空容器
-      editorRef.value.innerHTML = ''
-      
-      editor.value = new Editor({
-        el: editorRef.value,
-        height: '800px',
-        initialEditType: 'markdown',
-        previewStyle: 'vertical', // 垂直分屏模式：左边编辑，右边预览
-        initialValue: form.content || '',
-        usageStatistics: false,
-        toolbarItems: [
-          ['heading', 'bold', 'italic', 'strike'],
-          ['hr', 'quote'],
-          ['ul', 'ol', 'task', 'indent', 'outdent'],
-          ['table', 'image', 'link'],
-          ['code', 'codeblock'],
-          ['scrollSync']
-        ],
-        events: {
-          change: () => {
-            // 内容变化时更新表单数据
-            if (editor.value) {
-              form.content = editor.value.getMarkdown()
-            }
-          }
-        },
-        hooks: {
-          addImageBlobHook: (blob, callback) => {
-            // 处理编辑器中的图片上传
-            handleEditorImageUpload(blob, callback)
-          }
-        }
-      })
-      
-      // console.log('编辑器初始化成功')
-    } catch (error) {
-      // console.error('编辑器初始化失败:', error)
-      ElMessage.error('编辑器初始化失败')
-    }
-  }
+const initEditor = () => {
+  editor.value = new Editor({
+    el: editorRef.value,
+    height: 'max(460px, 65dvh)',
+    initialValue: form.content,
+    previewStyle: 'tab',
+    hideModeSwitch: true,
+    previewHighlight: false,
+    autofocus: false,
+    language: 'zh-CN',
+    placeholder: '从这里开始写，输入 # 和空格创建标题',
+    usageStatistics: false,
+    plugins: [articleLiveEditing],
+    toolbarItems: [
+      ['heading', 'bold', 'italic', 'strike'],
+      ['hr', 'quote'],
+      ['ul', 'ol', 'task', 'indent', 'outdent'],
+      ['table', 'image', 'link'],
+      ['code', 'codeblock']
+    ],
+    events: {
+      change: () => { form.content = editor.value.getMarkdown() }
+    },
+    hooks: { addImageBlobHook: handleEditorImageUpload }
+  })
 }
 
 // 图片上传前验证
@@ -758,40 +598,17 @@ const triggerFileUpload = () => {
   fileInputRef.value?.click()
 }
 
-// 设置预览模式
-const setPreviewMode = (mode) => {
-  previewMode.value = mode
-  if (editor.value) {
-    try {
-      // 切换编辑模式
-      if (mode === 'wysiwyg') {
-        editor.value.changeMode('wysiwyg')
-      } else {
-        editor.value.changeMode('markdown')
-      }
-    } catch (error) {
-      // console.error('切换预览模式失败:', error)
-      // 如果切换失败，重新初始化编辑器
-      nextTick(() => {
-        initEditor()
-      })
-    }
-  }
-}
-
-// 切换全屏模式
 const toggleFullscreen = () => {
   isFullscreen.value = !isFullscreen.value
-  // 重新调整编辑器高度
-  if (editor.value) {
-    nextTick(() => {
-      // 全屏时使用更大的高度，减去工具栏和按钮的高度
-      const newHeight = isFullscreen.value ? 'calc(100vh - 100px)' : '800px'
-      editor.value.setHeight(newHeight)
-    })
-  }
+  nextTick(() => editor.value?.focus())
 }
 
+const exitFullscreen = (event) => {
+  if (isFullscreen.value && event.key === 'Escape' && !event.isComposing) {
+    event.stopPropagation()
+    toggleFullscreen()
+  }
+}
 
 // 处理文件导入
 const handleFileImport = async (event) => {
@@ -1106,105 +923,111 @@ const handleCreateTag = async () => {
   }
 }
 
-// 组件销毁前清理编辑器
-onBeforeUnmount(() => {
-  if (editor.value) {
-    editor.value.destroy()
-  }
+watch(() => props.article, initForm, { immediate: true })
+
+onMounted(() => {
+  initEditor()
+  loadCategories()
+  loadTags()
+  document.addEventListener('keydown', exitFullscreen, true)
 })
 
-// 监听 article prop 变化，重新初始化表单
-watch(() => props.article, (newArticle) => {
-  if (newArticle) {
-    initForm()
-    // 如果编辑器已初始化，更新编辑器内容
-    if (editor.value) {
-      nextTick(() => {
-        if (newArticle.content) {
-          try {
-            editor.value.setMarkdown(newArticle.content)
-          } catch (error) {
-            // console.error('更新编辑器内容失败:', error)
-          }
-        }
-      })
-    }
-  }
-}, { deep: true, immediate: false })
-
-// 初始化
-onMounted(async () => {
-  initForm()
-  await loadCategories()
-  await loadTags()
-  await initEditor()
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', exitFullscreen, true)
+  editor.value?.destroy()
 })
 </script>
 
 <style scoped>
-.toast-ui-editor-container {
-  max-width: 7xl;
-  margin: 0 auto;
+.article-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 24%);
+  gap: 20px;
 }
-
-.toast-ui-editor-container.fullscreen-mode {
+.writing-panel { min-width: 0; align-self: start; }
+.article-title :deep(.el-input__wrapper) {
+  padding: 12px 20px;
+  box-shadow: none;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.article-title :deep(input) { font-size: 24px; font-weight: 600; }
+.article-body :deep(.toastui-editor-defaultUI) { border: 0; }
+.article-body :deep(.toastui-editor-md-tab-container) { display: none !important; }
+.article-body :deep(.toastui-editor-md-container .ProseMirror) {
+  height: 100%;
+  padding: 24px max(20px, (100% - 760px) / 2) 25vh;
+  font: 15px/1.8 ui-monospace, monospace;
+}
+.article-body.live-mode :deep(.ProseMirror) {
+  font: 16px/1.85 system-ui, sans-serif;
+}
+.article-actions {
+  margin-top: 16px;
+  padding: 12px;
+}
+.article-actions .el-button { margin: 0; }
+.fullscreen-mode {
   position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  max-width: 100vw;
-  width: 100vw;
-  margin: 0;
-  padding: 10px;
-  z-index: 1000;
-  background-color: #f8fafc;
-  overflow-y: auto;
+  inset: 0;
+  z-index: 2000;
+  background: var(--el-bg-color);
+  display: flex;
+  flex-direction: column;
 }
-
-.toast-ui-editor-container.fullscreen-mode > .grid {
+.fullscreen-mode .article-layout,
+.fullscreen-mode .writing-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  max-width: 100%;
 }
-
-.toast-ui-editor-container.fullscreen-mode > .grid > div {
-  width: 100%;
-  max-width: 100%;
+.fullscreen-mode .article-body { min-height: 0; flex: 1; }
+.fullscreen-mode .article-actions { margin: 0; }
+@media (max-width: 1023px) {
+  .article-layout { grid-template-columns: minmax(0, 1fr); }
 }
+</style>
 
-.dark .toast-ui-editor-container.fullscreen-mode {
-  background-color: #1a202c;
-}
-
-/* 自定义Toast UI Editor样式 */
-:deep(.toast-ui-editor) {
-  border: none;
-}
-
-:deep(.toast-ui-editor .toastui-editor-defaultUI) {
-  border: none;
-}
-
-:deep(.toast-ui-editor .toastui-editor-defaultUI-toolbar) {
-  border-bottom: 1px solid #e5e7eb;
-  background-color: #f9fafb;
-}
-
-:deep(.toast-ui-editor .toastui-editor-defaultUI-toolbar .toastui-editor-toolbar-group) {
-  border-right: 1px solid #e5e7eb;
-}
-
-:deep(.toast-ui-editor .toastui-editor-defaultUI-toolbar .toastui-editor-toolbar-group:last-child) {
-  border-right: none;
-}
-
-/* 暗色主题适配 */
-.dark :deep(.toast-ui-editor .toastui-editor-defaultUI-toolbar) {
-  background-color: #374151;
-  border-bottom-color: #4b5563;
-}
-
-.dark :deep(.toast-ui-editor .toastui-editor-defaultUI-toolbar .toastui-editor-toolbar-group) {
-  border-right-color: #4b5563;
+<style>
+.article-body .md-preview { display: none; }
+.live-mode .ProseMirror {
+  & > div:not(.ProseMirror-focused > .editing-line) {
+    & .md-preview { display: inline-block; max-width: 100%; overflow-x: auto; vertical-align: middle; cursor: text; }
+    & .md-preview img { max-width: 100%; max-height: 50vh; border-radius: 6px; }
+    & .md-preview table { border-collapse: collapse; font-size: 0.95em; }
+    & .md-preview :is(th, td) { padding: 4px 18px; border: 1px solid #8795a555; }
+    & .md-preview th { background: #8795a516; }
+    & .list-marker { font-size: 0; }
+    & .toastui-editor-md-list-item-style .list-marker::before { content: attr(data-marker); font-size: 16px; }
+    & .md-prefix,
+    & .toastui-editor-md-thematic-break,
+    & .toastui-editor-md-delimiter:not(.toastui-editor-md-list-item),
+    & .toastui-editor-md-link:not(.toastui-editor-md-link-desc) { display: none; }
+  }
+  & .editing-line {
+    & .toastui-editor-md-delimiter:not(.toastui-editor-md-heading *, .toastui-editor-md-code-block *, .toastui-editor-md-list-item, :has(.editing-token)),
+    & .toastui-editor-md-link:not(.toastui-editor-md-link-desc, :has(.editing-token), :has(.md-prefix)) {
+      display: none;
+    }
+  }
+  & > div:has(.toastui-editor-md-thematic-break):not(.editing-line) {
+    border-bottom: 1px solid #8795a555;
+  }
+  & .toastui-editor-md-heading1 { font-size: 2em; }
+  & .toastui-editor-md-heading2 { font-size: 1.6em; }
+  & .toastui-editor-md-heading3 { font-size: 1.3em; }
+  & .toastui-editor-md-heading { line-height: 1.45; }
+  & .toastui-editor-md-code { padding: 2px 4px; border-radius: 4px; }
+  & .toastui-editor-md-code-block-line-background {
+    padding: 0 16px;
+    font: 14px/1.6 ui-monospace, monospace;
+  }
+  & .toastui-editor-md-code-block { font: inherit; }
+  & .toastui-editor-md-block-quote {
+    display: block;
+    border-left: 3px solid #80a5c4;
+    padding-left: 12px;
+  }
 }
 </style>
