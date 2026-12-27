@@ -174,9 +174,13 @@ public class DistributionService {
         result.setMessage(message);
         result.setRemoteId(remoteId);
         if (remoteId != null) {
-            result.setRemoteUrl("zhihu".equals(platform)
-                    ? "https://zhuanlan.zhihu.com/p/" + remoteId + "/edit"
-                    : "https://developer.aliyun.com/article/new?edit=" + remoteId);
+            result.setRemoteUrl(switch (platform) {
+                case "zhihu" -> "https://zhuanlan.zhihu.com/p/" + remoteId + "/edit";
+                case "aliyun" -> "https://developer.aliyun.com/article/new?edit=" + remoteId;
+                // 微信编辑地址含临时登录参数，只保存公众号入口和独立的稿件编号。
+                case "weixin" -> "https://mp.weixin.qq.com/";
+                default -> throw new IllegalArgumentException("该平台不支持本机 Chrome 分发");
+            });
         }
         if (distributionMapper.finishChrome(result, taskId.toString()) != 1) {
             throw new IllegalArgumentException("本次任务已结束或草稿编号不匹配，请核对平台记录");
@@ -184,7 +188,7 @@ public class DistributionService {
     }
 
     private static void checkChromePlatform(String platform) {
-        if (!"zhihu".equals(platform) && !"aliyun".equals(platform)) {
+        if (!Set.of("zhihu", "aliyun", "weixin").contains(platform)) {
             throw new IllegalArgumentException("该平台不支持本机 Chrome 分发");
         }
     }

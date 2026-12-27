@@ -8,5 +8,5 @@
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSUIElement</key><true/>
-  <key>NSAccessibilityUsageDescription</key><string>在当前 Chrome 的知乎和阿里云编辑器中填写并确认博客草稿。</string>
+  <key>NSAccessibilityUsageDescription</key><string>在当前 Chrome 的知乎、阿里云和微信公众号编辑器中填写并确认博客草稿。</string>
 </dict></plist>

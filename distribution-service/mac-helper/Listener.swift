@@ -64,8 +64,9 @@ final class Listener {
     private func handle(_ connection: NWConnection, _ request: Request, _ data: Data) {
         if request.method == "OPTIONS" { reply(connection, "204 No Content", Data()); return }
         if request.method == "GET" {
-            let ready = ChromeAccess.allowed()
-            reply(connection, "200 OK", Data("{\"helper\":\"hazenix-chrome-v1\",\"ready\":\(ready)}".utf8))
+            let status = HelperStatus(ready: ChromeAccess.allowed())
+            guard let bytes = try? JSONEncoder().encode(status) else { connection.cancel(); return }
+            reply(connection, "200 OK", bytes)
             return
         }
         guard let draft = try? JSONDecoder().decode(Draft.self, from: data) else {

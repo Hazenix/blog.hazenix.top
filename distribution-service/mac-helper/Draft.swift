@@ -1,6 +1,34 @@
 import Foundation
 
-enum Platform: String, Codable { case zhihu, aliyun }
+enum Platform: String, Codable, CaseIterable { case zhihu, aliyun, weixin }
+
+struct HelperStatus: Encodable {
+    let ready: Bool
+    let helper = "hazenix-chrome-v1"
+    let platforms = Platform.allCases
+}
+
+// 公众号登录和文章阅读共用域名，只有图文编辑页可以写入。
+private struct WeixinEditor {
+    let id: String?
+    var address: URLComponents
+
+    init?(_ url: URL) {
+        guard url.absoluteString.hasPrefix("https://mp.weixin.qq.com/cgi-bin/appmsg?"),
+              let address = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = address.queryItems else { return nil }
+        func values(_ key: String) -> [String] {
+            items.filter { $0.name == key }.map { $0.value ?? "" }
+        }
+        let template = values("t")
+        let ids = values("appmsgid")
+        guard values("action") == ["edit"], values("type") == ["77"],
+              template == ["media/appmsg_edit"] || template == ["media/appmsg_edit_v2"],
+              ids.isEmpty || (ids.count == 1 && Draft.validId(ids[0])) else { return nil }
+        self.id = ids.first
+        self.address = address
+    }
+}
 
 struct Draft: Codable {
     let taskId: UUID
@@ -14,8 +42,9 @@ struct Draft: Codable {
     }
 
     var valid: Bool {
-        !title.isEmpty && !body.isEmpty && !title.contains(where: { $0.isNewline }) &&
-            title.utf16.count <= (platform == .zhihu ? 100 : 255) && (remoteId.map(Self.validId) ?? true)
+        let limit = switch platform { case .zhihu: 100; case .aliyun: 255; case .weixin: 64 }
+        return !title.isEmpty && !body.isEmpty && !title.contains(where: { $0.isNewline }) &&
+            title.utf16.count <= limit && (remoteId.map(Self.validId) ?? true)
     }
 
     var editor: URL {
@@ -24,7 +53,24 @@ struct Draft: Codable {
             return URL(string: "https://zhuanlan.zhihu.com" + (remoteId.map { "/p/\($0)/edit" } ?? "/write"))!
         case .aliyun:
             return URL(string: "https://developer.aliyun.com/article/new" + (remoteId.map { "?edit=\($0)" } ?? ""))!
+        case .weixin:
+            return URL(string: "https://mp.weixin.qq.com/")!
         }
+    }
+
+    func isWeixinHome(_ url: URL) -> Bool {
+        platform == .weixin && url.absoluteString.hasPrefix("https://mp.weixin.qq.com/") &&
+            ["/", "/cgi-bin/home"].contains(url.path)
+    }
+
+    // 仅在微信刚打开的新建页中替换稿件编号。站点的临时参数不写日志、不传回博客。
+    func weixinUpdateURL(from url: URL) -> URL? {
+        guard platform == .weixin, let remoteId, Self.validId(remoteId),
+              let blank = WeixinEditor(url), blank.id == nil else { return nil }
+        var address = blank.address
+        address.queryItems?.removeAll { $0.name == "isNew" }
+        address.queryItems?.append(URLQueryItem(name: "appmsgid", value: remoteId))
+        return address.url
     }
 
     // 阿里云加载完成后会在新建和编辑地址上追加 #/，其他片段仍不允许。
@@ -34,6 +80,7 @@ struct Draft: Codable {
     }
 
     func id(_ url: URL) -> String? {
+        if platform == .weixin { return WeixinEditor(url)?.id }
         let value = editorAddress(url)
         let prefix = platform == .zhihu ? "https://zhuanlan.zhihu.com/p/" : "https://developer.aliyun.com/article/new?edit="
         let suffix = platform == .zhihu ? "/edit" : ""
@@ -43,7 +90,11 @@ struct Draft: Codable {
     }
 
     func accepts(_ url: URL) -> Bool {
-        editorAddress(url) == editor.absoluteString || (remoteId == nil && id(url) != nil)
+        if platform == .weixin {
+            guard let page = WeixinEditor(url) else { return false }
+            return remoteId == nil || page.id == remoteId
+        }
+        return editorAddress(url) == editor.absoluteString || (remoteId == nil && id(url) != nil)
     }
 
     func matchesSavedBody(_ expected: String, _ actual: String) -> Bool {
@@ -53,7 +104,7 @@ struct Draft: Codable {
         if platform == .aliyun {
             return expected.hasPrefix(actual) && expected.dropFirst(actual.count).allSatisfy(\.isNewline)
         }
-        // 知乎富文本落库后会整理段首、段尾及空白行，逐行核对所有非空段落。
+        // 富文本落库后会整理段首、段尾及空白行，逐行核对所有非空段落。
         func paragraphs(_ text: String) -> [String] {
             text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         }
@@ -80,8 +131,21 @@ struct Draft: Codable {
                       verifying: Bool = false) -> Bool {
         guard role == "AXTextArea" || role == "AXTextField" else { return false }
         let hint = label()
+        if platform == .weixin {
+            return ["标题", "请在这里输入标题", "请输入标题", "请填写标题"].contains(hint) ||
+                ((verifying || remoteId != nil) && value() == title)
+        }
         if hint == "标题" || hint.hasPrefix(platform == .zhihu ? "请输入标题" : "请填写标题") { return true }
         return platform == .zhihu && (remoteId != nil || verifying) && role == "AXTextArea" && value() == title
+    }
+
+    func matchesSave(role: String, label: @autoclosure () -> String) -> Bool {
+        guard role == "AXButton" || role == "AXLink" else { return false }
+        switch platform {
+        case .zhihu: return false
+        case .aliyun: return role == "AXButton" && label() == "存为草稿"
+        case .weixin: return ["保存为草稿", "保存草稿", "存为草稿", "保存到草稿箱", "保存"].contains(label())
+        }
     }
 
     // 登录页只用来判断是否缺少会话，绝不能将它作为可填写的编辑页。
@@ -93,6 +157,8 @@ struct Draft: Codable {
         case .aliyun:
             return ["account.aliyun.com", "passport.aliyun.com"].contains(url.host ?? "") &&
                 url.path == "/login/login.htm"
+        case .weixin:
+            return url.host == "mp.weixin.qq.com" && ["/", "/cgi-bin/loginpage", "/cgi-bin/login"].contains(url.path)
         }
     }
 

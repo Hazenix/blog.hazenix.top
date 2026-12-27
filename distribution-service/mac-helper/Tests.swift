@@ -16,6 +16,42 @@ struct Tests {
         } else { assert(probe.isEmpty) }
         let id = "9223372036854775808"
         let newDraft = Draft(taskId: UUID(), platform: .zhihu, title: "文章", remoteId: nil, body: "<p>文章</p>")
+        let weixin = Draft(taskId: UUID(), platform: .weixin, title: "文章", remoteId: nil, body: "<p>正文</p>")
+        let wxUpdate = Draft(taskId: UUID(), platform: .weixin, title: "文章", remoteId: id, body: "<p>正文</p>")
+        let status = try JSONEncoder().encode(HelperStatus(ready: true))
+        let advertised = try JSONSerialization.jsonObject(with: status) as! [String: Any]
+        assert(advertised["platforms"] as? [String] == ["zhihu", "aliyun", "weixin"])
+        assert(weixin.editor.absoluteString == "https://mp.weixin.qq.com/")
+        let home = URL(string: "https://mp.weixin.qq.com/cgi-bin/home?t=home/index")!
+        let route = "https://mp.weixin.qq.com/cgi-bin/appmsg?t=media/appmsg_edit_v2&action=edit&type=77"
+        let blank = URL(string: route + "&isNew=1&lang=zh_CN")!
+        assert(weixin.isWeixinHome(home) && !weixin.accepts(home))
+        assert(weixin.accepts(blank) && weixin.id(blank) == nil && !wxUpdate.accepts(blank))
+        let edited = wxUpdate.weixinUpdateURL(from: blank)!
+        assert(wxUpdate.accepts(edited) && weixin.id(edited) == id && !edited.absoluteString.contains("isNew"))
+        assert(wxUpdate.weixinUpdateURL(from: edited) == nil)
+        assert(weixin.isSignIn(URL(string: "https://mp.weixin.qq.com/cgi-bin/loginpage")!))
+        assert(!weixin.isSignIn(home) && !weixin.isSignIn(blank))
+        for invalid in [route.replacingOccurrences(of: "qq.com", with: "qq.com.example.org"),
+                        route.replacingOccurrences(of: "https:", with: "http:"),
+                        route.replacingOccurrences(of: "qq.com/", with: "qq.com:443/"),
+                        route.replacingOccurrences(of: "action=edit", with: "action=send"),
+                        route.replacingOccurrences(of: "type=77", with: "type=10"),
+                        route + "&action=send", route + "&appmsgid=1&appmsgid=2", route + "&appmsgid=x",
+                        "https://mp.weixin.qq.com/s/article", "https://mp.weixin.qq.com/cgi-bin/loginpage"] {
+            let url = URL(string: invalid)!
+            assert(!weixin.accepts(url) && wxUpdate.weixinUpdateURL(from: url) == nil && weixin.id(url) == nil)
+        }
+        assert(!wxUpdate.accepts(URL(string: route + "&appmsgid=123")!))
+        assert(weixin.matchesTitle(role: "AXTextArea", label: "请在这里输入标题", value: ""))
+        assert(!weixin.matchesTitle(role: "AXTextField", label: "请输入作者", value: ""))
+        assert(weixin.matchesSave(role: "AXButton", label: "保存为草稿"))
+        assert(!weixin.matchesSave(role: "AXButton", label: "保存并发表"))
+        assert(!weixin.matchesSave(role: "AXButton", label: "群发"))
+        assert(!weixin.matchesSave(role: "AXTextArea", label: "保存"))
+        assert(weixin.canFollow(.aliyun, secondsElapsed: 1, samePage: true))
+        let wxReceipt = try JSONEncoder().encode(Receipt(wxUpdate, "draft", id))
+        assert(!String(decoding: wxReceipt, as: UTF8.self).contains("mp.weixin.qq.com"))
         let update = Draft(taskId: UUID(), platform: .aliyun, title: "文章", remoteId: id, body: "内容")
         assert(newDraft.valid && update.valid)
         assert(update.editor.absoluteString == "https://developer.aliyun.com/article/new?edit=\(id)")
@@ -92,6 +128,6 @@ struct Tests {
         let decoded = try JSONDecoder().decode(Draft.self, from: JSONEncoder().encode(newDraft))
         assert(decoded.taskId == newDraft.taskId)
         assert(receipt.taskId == newDraft.taskId.uuidString.lowercased() && receipt.remoteId == "123")
-        print("PASS: Chrome permission scope, title matching, sign-in redirects, sequential drafts, editor origins, draft IDs, request validation, receipt, saved body, recent Aliyun draft")
+        print("PASS: Chrome permission scope, title matching, sign-in redirects, sequential drafts, editor origins, draft IDs, request validation, receipt, saved body, recent Aliyun draft, Weixin routing and draft-only controls")
     }
 }

@@ -95,6 +95,10 @@ class DistributionServiceTest {
         var draft = service.beginChrome(8L, "zhihu");
         assertEquals("首发于 https://example.org/article/8\n\n开头结尾", draft.markdown());
         assertEquals(row.getRemoteId(), draft.remoteId());
+        when(mapper.beginChrome(eq(8L), eq("weixin"), org.mockito.ArgumentMatchers.anyString())).thenReturn(row);
+        var weixin = service.beginChrome(8L, "weixin");
+        assertEquals("开头结尾", weixin.markdown());
+        assertEquals(row.getRemoteId(), weixin.remoteId());
         assertThrows(IllegalArgumentException.class, () -> service.beginChrome(8L, "csdn"));
         assertThrows(IllegalArgumentException.class, () -> service.beginChrome(8L, "aliyun"));
         article.setStatus(2);
@@ -112,6 +116,18 @@ class DistributionServiceTest {
         verify(mapper).finishChrome(result.capture(), eq(task.toString()));
         assertEquals("https://developer.aliyun.com/article/new?edit=123", result.getValue().getRemoteUrl());
         assertEquals("draft", result.getValue().getState());
+    }
+
+    @Test
+    void weixinChromeReceiptKeepsOnlyDraftIdAndPublicEntry() {
+        var task = java.util.UUID.randomUUID();
+        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "weixin", task, "draft", "12&token=x"));
+        when(mapper.finishChrome(org.mockito.ArgumentMatchers.any(), eq(task.toString()))).thenReturn(1);
+        service.finishChrome(8L, "weixin", task, "draft", "5678");
+        var result = ArgumentCaptor.forClass(top.hazenix.distribution.DistributionRecord.class);
+        verify(mapper).finishChrome(result.capture(), eq(task.toString()));
+        assertEquals("https://mp.weixin.qq.com/", result.getValue().getRemoteUrl());
+        assertEquals("5678", result.getValue().getRemoteId());
     }
 
     @Test

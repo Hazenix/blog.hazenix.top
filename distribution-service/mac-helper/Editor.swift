@@ -77,13 +77,20 @@ private struct Fields {
     let title, body: AXUIElement
 
     init?(_ document: AXUIElement, _ draft: Draft, verifying: Bool = false) {
-        guard let title = document.first({
-            draft.matchesTitle(role: $0.role, label: $0.label, value: $0.text, verifying: verifying)
+        guard let title = document.first({ node in
+            if draft.platform == .weixin, ["AXTextArea", "AXTextField"].contains(node.role),
+               node.attribute("AXDOMIdentifier") as? String == "title" { return true }
+            return draft.matchesTitle(role: node.role, label: node.label, value: node.text, verifying: verifying)
         }) else { return nil }
         var foundTitle = false
         guard let body = document.first({ node in
             if CFEqual(node, title) { foundTitle = true; return false }
-            return foundTitle && node.role == "AXTextArea" && !node.label.contains("摘要")
+            guard foundTitle, node.role == "AXTextArea", !node.label.contains("摘要") else { return false }
+            if draft.platform == .weixin {
+                let id = node.attribute("AXDOMIdentifier") as? String ?? ""
+                return !["author", "js_description"].contains(id) && !node.label.contains("作者")
+            }
+            return true
         }) else { return nil }
         self.title = title
         self.body = body
@@ -182,6 +189,27 @@ final class Editor {
         return nil
     }
 
+    // 由微信后台的「文章」入口创建编辑页，登录参数仅在本机当前站点内使用。
+    private func openWeixinArticle(_ draft: Draft, in chromeURL: URL) -> Bool {
+        let target: (AXUIElement, AXUIElement)? = wait(20) {
+            guard let home = page(), let url = home.url, draft.isWeixinHome(url),
+                  let article = home.first({ node in
+                      ["AXStaticText", "AXLink", "AXButton"].contains(node.role) && node.staticText == "文章"
+                  }) else { return nil }
+            return (home, article)
+        }
+        guard let (home, article) = target, let active = page(), CFEqual(home, active),
+              let address = active.url, draft.isWeixinHome(address), article.press() else { return false }
+        guard draft.remoteId != nil else { return true }
+        let update: (AXUIElement, URL)? = wait(20) {
+            guard let editor = page(), !CFEqual(home, editor), let url = editor.url,
+                  let destination = draft.weixinUpdateURL(from: url) else { return nil }
+            return (editor, destination)
+        }
+        guard let (blank, destination) = update else { return false }
+        return openEditor(destination, in: chromeURL, from: blank)
+    }
+
     // 新开一个只读回查页，避免在仍有未保存文字的编辑器里切换稿件。
     private func readAliyunDraft(_ draft: Draft, since start: Date, from original: AXUIElement, in chromeURL: URL) -> String? {
         guard draft.platform == .aliyun, draft.remoteId == nil, let address = original.url, draft.accepts(address),
@@ -229,7 +257,7 @@ final class Editor {
         continuation = nil
         guard startURL.absoluteString == Request.origin + "/admin/articles" || fromBatch,
               openEditor(draft.editor, in: chromeURL, from: start) else { return failed }
-        // 同批的第二个平台从第一个编辑器或其登录提示页继续。切换标签后立即失效。
+        // 同一批从上一个平台的编辑器或登录提示页继续。切换标签后立即失效。
         // 不缓存登录页地址，其中可能带有临时的跳转参数。
         defer {
             if let last = page(), !CFEqual(start, last), let url = last.url,
@@ -237,9 +265,15 @@ final class Editor {
                 continuation = (last, draft.platform, ProcessInfo.processInfo.systemUptime)
             }
         }
+        if draft.platform == .weixin && !openWeixinArticle(draft, in: chromeURL) {
+            if let url = page()?.url, draft.isSignIn(url) { return Receipt(draft, "needs_auth") }
+            log.error("Could not open the Weixin article editor")
+            return failed
+        }
         let baseline: (AXUIElement, Fields)? = wait(27) {
             guard let document = current(draft), let fields = Fields(document, draft) else { return nil }
             if draft.remoteId != nil && fields.title.text.isEmpty { return nil }
+            if draft.platform == .weixin && draft.remoteId == nil && document.url.flatMap(draft.id) != nil { return nil }
             return (document, fields)
         }
         guard let (document, fields) = baseline else {
@@ -267,7 +301,7 @@ final class Editor {
         }
         // 标题变化可能让站点重建正文框，粘贴前重新定位。
         guard let refreshed = Fields(document, draft, verifying: true), refreshed.title.text == draft.title,
-              paste(draft.body, html: draft.platform == .zhihu, into: refreshed.body, on: document, for: draft) else {
+              paste(draft.body, html: draft.platform != .aliyun, into: refreshed.body, on: document, for: draft) else {
             log.error("Could not paste the body")
             return pending()
         }
@@ -293,11 +327,11 @@ final class Editor {
             log.error("Could not read the foreground editor after paste: \(failure, privacy: .public)")
             return pending()
         }
-        if draft.platform == .aliyun {
+        if draft.platform != .zhihu {
             guard let active = current(draft), CFEqual(document, active),
-                  let save = active.first({ $0.role == "AXButton" && $0.label == "存为草稿" }),
+                  let save = active.first({ draft.matchesSave(role: $0.role, label: $0.label) }),
                   let foreground = current(draft), CFEqual(foreground, active), save.press() else {
-                log.error("Could not confirm Markdown or save the draft")
+                log.error("Could not confirm or save the draft")
                 return pending()
             }
         }

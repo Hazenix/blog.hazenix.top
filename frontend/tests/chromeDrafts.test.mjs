@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
 import { accountLabel, accountsWithChrome, editorInput, writeDraft, helperStatus } from '../src/utils/chromeDrafts.js'
 
+const legacy = { state: 'ready', platforms: ['zhihu', 'aliyun'] }
 const sample = { taskId: 'test-task', platform: 'zhihu', title: '测试标题', markdown: '首发于[本站](/home)\n\n[toc]\n\n内容[spacer]结尾\n\n```md\n[toc]\n```', remoteId: '2123456789012345678', sourceUrl: 'https://example.org/article/a' }
 test('区分助手权限、就绪及其他本机服务，探测不发送后台凭据', async () => {
   for (const [helper, ready, expected] of [
@@ -16,7 +17,7 @@ test('区分助手权限、就绪及其他本机服务，探测不发送后台�
       assert.equal(init.redirect, 'error')
       return Response.json({ helper, ready })
     })
-    assert.equal(status, expected)
+    assert.equal(status.state, expected)
   }
 })
 test('只将实际拦截助手请求的 connect-src 报为策略问题，探测结束后移除监听', async () => {
@@ -27,39 +28,66 @@ test('只将实际拦截助手请求的 connect-src 报为策略问题，探测�
     throw new TypeError('Failed to fetch')
   }
   const local = 'http://127.0.0.1:47823'
-  assert.equal(await helperStatus(refused(local), events), 'policy')
-  assert.equal(await helperStatus(refused(local + '/status'), events), 'policy')
-  assert.equal(await helperStatus(refused(local, 'report'), events), 'offline')
-  assert.equal(await helperStatus(refused(local, 'enforce', 'img-src'), events), 'offline')
-  assert.equal(await helperStatus(refused(local + '0'), events), 'offline')
-  assert.equal(await helperStatus(refused('https://example.org'), events), 'offline')
+  assert.equal((await helperStatus(refused(local), events)).state, 'policy')
+  assert.equal((await helperStatus(refused(local + '/status'), events)).state, 'policy')
+  assert.equal((await helperStatus(refused(local, 'report'), events)).state, 'offline')
+  assert.equal((await helperStatus(refused(local, 'enforce', 'img-src'), events)).state, 'offline')
+  assert.equal((await helperStatus(refused(local + '0'), events)).state, 'offline')
+  assert.equal((await helperStatus(refused('https://example.org'), events)).state, 'offline')
   assert.equal(getEventListeners(events, 'securitypolicyviolation').length, 0)
 })
 
-test('助手在线时只切换两个平台，不冒充已验证登录', () => {
+test('公众号无服务器会话时，支持公众号的本机助手可分发，但不冒充已验证登录', async () => {
+  const server = { weixin: { saved: false, connected: false, loginMode: 'local' } }
+  const helper = await helperStatus(async () => Response.json({
+    helper: 'hazenix-chrome-v1', ready: true, platforms: ['weixin', 'zhihu', 'aliyun', 'csdn']
+  }))
+  const current = accountsWithChrome(server, helper)
+  assert.equal(current.weixin.connected, true)
+  assert.equal(current.weixin.chrome, true)
+  assert.equal(current.weixin.verified, false)
+  assert.match(accountLabel('weixin', current.weixin, helper), /本机 Chrome/)
+  assert.equal(current.csdn, undefined)
+  assert.equal(server.weixin.connected, false)
+  const verified = { connected: true, verified: true }
+  assert.deepEqual(accountsWithChrome({ weixin: verified }, helper).weixin, verified)
+  const old = await helperStatus(async () => Response.json({ helper: 'hazenix-chrome-v1', ready: true }))
+  assert.equal(accountsWithChrome(server, old).weixin.connected, false)
+  assert.match(accountLabel('weixin', server.weixin, old), /更新/)
+})
+
+test('公众号使用富文本，站外链接保留可见地址，清理留白和目录', () => {
+  const draft = editorInput({ ...sample, platform: 'weixin', markdown: '[toc]\n\n[示例](/home)[spacer] **正文** [微信](https://mp.weixin.qq.com/s/demo)\n\n<script>1</script>' })
+  assert.match(draft.body, /示例（https:\/\/example.org\/home）/)
+  assert.match(draft.body, /<strong>正文<\/strong>/)
+  assert.match(draft.body, /href="https:\/\/mp.weixin.qq.com\/s\/demo"/)
+  assert.doesNotMatch(draft.body, /<script>|spacer|\[toc\]|首发/)
+})
+
+test('旧版助手在线时只切换两个平台，不冒充已验证登录', () => {
   const accounts = { zhihu: { saved: true, connected: false }, juejin: { verified: true } }
-  const active = accountsWithChrome(accounts, 'ready')
+  const active = accountsWithChrome(accounts, legacy)
   assert.equal(active.zhihu.chrome, true)
   assert.equal(active.aliyun.connected, true)
   assert.ok(!active.zhihu.verified)
   assert.deepEqual(active.juejin, accounts.juejin)
-  assert.equal(accountsWithChrome(accounts, 'permission').zhihu.connected, false)
+  assert.equal(accountsWithChrome(accounts, { state: 'permission' }).zhihu.connected, false)
   assert.equal(accounts.zhihu.connected, false)
 })
 test('服务器旧会话不能用来判断 Chrome 是否掉线', () => {
   const expired = { saved: true, connected: false }
   for (const id of ['zhihu', 'aliyun']) {
-    assert.equal(accountLabel(id, expired, 'offline'), '本机助手未连接')
-    assert.equal(accountLabel(id, expired, 'permission'), '等待 Mac 授权')
-    assert.equal(accountLabel(id, expired, 'policy'), '页面安全策略拦截')
-    assert.equal(accountLabel(id, expired, 'unsupported'), '服务器会话不可用')
-    assert.equal(accountLabel(id, { connected: true, verified: true }, 'offline'), '服务器 · 已验证')
-    const next = accountsWithChrome({ [id]: expired }, 'ready')
-    assert.equal(accountLabel(id, next[id], 'ready'), '本机 Chrome · 助手就绪')
+    assert.equal(accountLabel(id, expired, { state: 'offline' }), '本机助手未连接')
+    assert.equal(accountLabel(id, expired, { state: 'permission' }), '等待 Mac 授权')
+    assert.equal(accountLabel(id, expired, { state: 'policy' }), '页面安全策略拦截')
+    assert.equal(accountLabel(id, expired, { state: 'unsupported' }), '服务器会话不可用')
+    assert.equal(accountLabel(id, { connected: true, verified: true }, { state: 'offline' }), '服务器 · 已验证')
+    const next = accountsWithChrome({ [id]: expired }, legacy)
+    assert.equal(accountLabel(id, next[id], legacy), '本机 Chrome · 助手就绪')
   }
-  assert.equal(accountLabel('csdn', expired, 'permission'), '服务器会话不可用')
-  assert.equal(accountLabel('juejin', { unavailable: true, saved: true }, 'offline'), '服务器暂时无法验证')
-  assert.equal(accountLabel('weixin', {}, 'offline'), '未授权')
+  assert.equal(accountLabel('csdn', expired, { state: 'permission' }), '服务器会话不可用')
+  assert.equal(accountLabel('juejin', { unavailable: true, saved: true }, { state: 'offline' }), '服务器暂时无法验证')
+  assert.equal(accountLabel('weixin', {}, { state: 'offline' }), '本机助手未连接')
 })
 test('知乎生成安全富文本，阿里云保留 Markdown 和代码中的目录示例', () => {
   const zhihu = editorInput({ ...sample, markdown: sample.markdown + '\n<script>alert(1)</script>' })
@@ -74,7 +102,7 @@ test('知乎生成安全富文本，阿里云保留 Markdown 和代码中的目�
 })
 test('失联、错稿和未确认的回执不能触发服务器重建或假报成功', async () => {
   const offline = async () => { throw new Error('offline') }
-  assert.equal(await helperStatus(offline), 'offline')
+  assert.equal((await helperStatus(offline)).state, 'offline')
   for (const fetcher of [offline, async () => Response.json({ state: 'draft', taskId: 'test-task', remoteId: '34' }),
     async () => Response.json({ state: 'draft', taskId: 'old', remoteId: sample.remoteId })]) {
     const receipt = await writeDraft(sample, fetcher)

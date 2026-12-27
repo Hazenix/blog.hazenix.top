@@ -1,9 +1,11 @@
 import MarkdownIt from 'markdown-it'
+import { keepExternalLinkText } from '../../../distribution-service/src/wechat-links.mjs'
 
 // 使用独立 fetch，避免把管理端的 authentication 请求头带给其他进程。
 const local = 'http://127.0.0.1:47823'
 const options = { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store' }
-const supported = ['zhihu', 'aliyun']
+const legacyPlatforms = ['zhihu', 'aliyun']
+const supported = [...legacyPlatforms, 'weixin']
 
 export async function helperStatus(fetcher = fetch, events = globalThis.document) {
   let blocked = false
@@ -17,30 +19,40 @@ export async function helperStatus(fetcher = fetch, events = globalThis.document
     const response = await fetcher(local + '/status', { ...options, signal: AbortSignal.timeout(2000) })
     const data = await response.json()
     if (response.ok && data.helper === 'hazenix-chrome-v1' && typeof data.ready === 'boolean') {
-      return data.ready ? 'ready' : 'permission'
+      if (!data.ready) return { state: 'permission' }
+      // 早期助手没有平台列表，只能处理知乎、阿里云。
+      const platforms = data.platforms === undefined ? legacyPlatforms
+        : supported.filter(id => Array.isArray(data.platforms) && data.platforms.includes(id))
+      return { state: 'ready', platforms }
     }
   } catch {
     // fetch 先拒绝，Chrome 随后才分发 securitypolicyviolation。
     await new Promise(resolve => setTimeout(resolve, 0))
-    if (blocked) return 'policy'
+    if (blocked) return { state: 'policy' }
   } finally {
     events?.removeEventListener('securitypolicyviolation', onViolation)
   }
-  return 'offline'
+  return { state: 'offline' }
 }
 
-export function accountsWithChrome(accounts, status) {
+export function accountsWithChrome(accounts, helper) {
   const next = { ...accounts }
-  if (status === 'ready') {
-    for (const id of supported) next[id] = { ...accounts[id], connected: true, chrome: true, verified: false }
+  if (helper.state === 'ready') {
+    for (const id of helper.platforms) {
+      // 服务器已验证的公众号仍走原通道，保留图片转存和封面上传。
+      if (id === 'weixin' && accounts[id]?.verified && accounts[id].connected) continue
+      next[id] = { ...accounts[id], connected: true, chrome: true, verified: false }
+    }
   }
   return next
 }
 
-export function accountLabel(id, account, status) {
+export function accountLabel(id, account, { state: status }) {
+  if (id === 'weixin' && account?.chrome) return '本机 Chrome · 同步时验证'
   if (account?.chrome) return '本机 Chrome · 助手就绪'
   if (account?.verified) return '服务器 · 已验证'
   if (!account?.connected && supported.includes(id)) {
+    if (status === 'ready') return '请更新本机助手'
     if (status === 'offline') return '本机助手未连接'
     if (status === 'permission') return '等待 Mac 授权'
     if (status === 'policy') return '页面安全策略拦截'
@@ -78,7 +90,8 @@ export function editorInput({ taskId, platform, title, remoteId, markdown, sourc
     }
   }
   const text = lines.join('\n')
-  return { taskId, platform, title, remoteId, body: platform === 'zhihu' ? md.render(text) : text }
+  const body = platform === 'aliyun' ? text : md.render(text)
+  return { taskId, platform, title, remoteId, body: platform === 'weixin' ? keepExternalLinkText(body) : body }
 }
 
 export async function writeDraft(draft, fetcher = fetch) {

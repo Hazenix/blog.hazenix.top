@@ -7,7 +7,7 @@
     <div v-else class="space-y-5">
       <section v-if="!readOnly">
         <h3 class="font-medium mb-2">目标平台</h3>
-        <el-alert v-if="localLogin || chrome !== 'unsupported'" :type="chrome === 'policy' ? 'warning' : 'info'" :closable="false" class="mb-3" :title="chromeHint" />
+        <el-alert v-if="localLogin || chrome.state !== 'unsupported'" :type="chrome.state === 'policy' ? 'warning' : 'info'" :closable="false" class="mb-3" :title="chromeHint" />
         <el-button v-if="localLogin" size="small" class="mb-2" :loading="refreshing" :disabled="submitting" @click="refreshAccounts">刷新连接状态</el-button>
         <div v-for="platform in platforms" :key="platform.id" class="flex items-center justify-between gap-3 py-2 border-b border-gray-200 dark:border-gray-700">
           <div class="flex items-center gap-3">
@@ -106,15 +106,15 @@ const platforms = [
   { id: 'weixin', name: '微信公众号' },
 ]
 const serverAccounts = ref({})
-const chrome = ref('offline')
+const chrome = ref({ state: 'offline' })
 const accounts = computed(() => accountsWithChrome(serverAccounts.value, chrome.value))
 const chromeHint = computed(() => ({
-  ready: '知乎和阿里云用本机 Chrome 当前账号保存草稿。助手会打开编辑器并覆盖剪贴板。同步期间请保持后台页面打开，暂时不要切换窗口或复制内容。',
+  ready: '标有「本机 Chrome」的平台使用当前浏览器账号，分发时检查登录。助手会打开编辑器并覆盖剪贴板。同步期间请保持后台页面打开，暂时不要切换窗口或复制内容。',
   permission: '助手已连接，等待 Mac 允许它操作 Chrome。请在「隐私与安全 → 系统与 App 保护覆盖」点 +，为 Hazenix Drafts 选择 Google Chrome。旧系统请检查「辅助功能」。授权后会自动重连。',
   policy: '页面安全策略（CSP）拦截了本机助手。请重新加载文章管理页，若仍然提示拦截，请检查后台的 connect-src 配置。',
-  offline: '尚未检查 Chrome 中的知乎和阿里云登录状态。打开 Hazenix Drafts 后会自动重连。若仍未连接，请检查 Chrome 是否允许本站访问本地网络。',
+  offline: '尚未连接本机 Chrome。打开 Hazenix Drafts 后会自动重连。若仍未连接，请检查 Chrome 是否允许本站访问本地网络。',
   unsupported: '当前使用服务器会话。要使用本机账号，请用 Mac 版 Chrome 打开文章管理页。',
-})[chrome.value])
+})[chrome.value.state])
 const localLogin = computed(() => platforms.some(platform => accounts.value[platform.id]?.loginMode === 'local'))
 const records = ref([])
 const selected = reactive(Object.fromEntries(platforms.map(platform => [platform.id, false])))
@@ -203,11 +203,11 @@ async function refreshAccounts() {
 }
 
 function detectChrome() {
-  return /Macintosh/.test(navigator.userAgent) && /Chrome\//.test(navigator.userAgent) ? helperStatus() : 'unsupported'
+  return /Macintosh/.test(navigator.userAgent) && /Chrome\//.test(navigator.userAgent) ? helperStatus() : { state: 'unsupported' }
 }
 
 // 弹窗等待期间只探测本机。恢复时允许勾选，不替用户追加分发目标。
-watch(() => visible.value && ready.value && ['offline', 'permission'].includes(chrome.value), (retry, _, onCleanup) => {
+watch(() => visible.value && ready.value && ['offline', 'permission'].includes(chrome.value.state), (retry, _, onCleanup) => {
   if (!retry) return
   let stopped = false
   let timer = setTimeout(reconnect, 4000)
@@ -215,7 +215,7 @@ watch(() => visible.value && ready.value && ['offline', 'permission'].includes(c
     if (!document.hidden) {
       const status = await helperStatus()
       if (stopped) return
-      chrome.value = status
+      setAccounts(serverAccounts.value, status)
     }
     if (!stopped) timer = setTimeout(reconnect, 4000)
   }
@@ -233,7 +233,7 @@ async function load() {
   serviceError.value = ''
   savedSettings.value = ''
   records.value = []
-  setAccounts({}, 'offline', true)
+  setAccounts({}, { state: 'offline' }, true)
   try {
     if (readOnly.value) {
       const response = await adminApi.getArticleDistributions(props.article.id)
@@ -328,7 +328,7 @@ async function distribute(retryPlatform) {
     if (local.length) {
       const status = await helperStatus()
       if (version !== generation) return
-      if (status !== 'ready') {
+      if (status.state !== 'ready' || local.some(id => !status.platforms.includes(id))) {
         setAccounts(serverAccounts.value, status)
         for (const id of local) selected[id] = false
         ElMessage.warning('本机助手暂不可用，尚未提交。请检查连接后重新选择平台。')
@@ -437,7 +437,7 @@ async function completeLogin() {
   try {
     const response = await adminApi.completeDistributionLogin(loginPlatform.value)
     if (!response.data.connected) return ElMessage.warning(response.data.message)
-    serverAccounts.value[loginPlatform.value] = { connected: true }
+    serverAccounts.value[loginPlatform.value] = { connected: true, verified: true }
     selected[loginPlatform.value] = true
     loginVisible.value = false
     ElMessage.success('平台账号已授权')
