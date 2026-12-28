@@ -9,7 +9,12 @@ export function keepExternalLinkText(html) {
     try {
       const url = new URL(href.replaceAll('&amp;', '&'))
       if (url.protocol === 'https:' && ['mp.weixin.qq.com', 'weixin.qq.com'].includes(url.hostname)) return full
-      if (['https:', 'http:'].includes(url.protocol)) return `${text}（${escapeHtml(url.href)}）`
+      if (['https:', 'http:'].includes(url.protocol)) {
+        const address = escapeHtml(url.href)
+        // Markdown 自动链接的文字已经是目标地址，根域名显示时可能省略末尾斜杠。
+        if (text === address || text === href || (text === url.origin && address === text + '/')) return text
+        return `${text}（${address}）`
+      }
     } catch { /* 相对链接不在公众号中保持可点击。 */ }
     return text
   })
