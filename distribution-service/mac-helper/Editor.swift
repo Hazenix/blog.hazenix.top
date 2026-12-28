@@ -70,6 +70,24 @@ private extension AXUIElement {
 
     func press() -> Bool { AXUIElementPerformAction(self, kAXPressAction as CFString) == .success }
 
+    // 地址栏聚焦时没有网页祖先。并排网页或侧栏同时可见时，不能猜测目标文档。
+    func onlyWebArea() -> AXUIElement? {
+        var document: AXUIElement?
+        var pending = [self]
+        let deadline = ProcessInfo.processInfo.systemUptime + 1
+        while let node = pending.popLast() {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            let role = node.role
+            if role == "AXWebArea" {
+                guard document == nil else { return nil }
+                document = node
+            } else if !["AXTextArea", "AXTextField", "AXStaticText", "AXImage"].contains(role) {
+                pending.append(contentsOf: node.children)
+            }
+        }
+        return document
+    }
+
     var staticText: String { text.isEmpty ? label : text }
 
     func draftRow() -> [AXUIElement] {
@@ -170,7 +188,19 @@ final class Editor {
     private func page() -> AXUIElement? {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               let window = app?.element("AXFocusedWindow") else { return nil }
-        return window.first({ $0.role == "AXWebArea" })
+        // 侧栏也可能是网页。沿当前焦点向上找最外层文档，避免误选侧栏或正文 iframe。
+        var node = app?.element("AXFocusedUIElement")
+        var document: AXUIElement?
+        for _ in 0..<40 {
+            guard let element = node, !CFEqual(element, window) else { break }
+            if element.role == "AXWebArea" { document = element }
+            node = element.element("AXParent")
+        }
+        guard let node, CFEqual(node, window) else { return nil }
+        if document == nil { document = window.onlyWebArea() }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let current = app?.element("AXFocusedWindow"), CFEqual(current, window) else { return nil }
+        return document
     }
 
     private func current(_ draft: Draft) -> AXUIElement? {
@@ -352,7 +382,6 @@ final class Editor {
         func unavailable() -> Receipt {
             guard let last = page() else { return interrupted }
             if !CFEqual(start, last), let url = last.url, draft.isSignIn(url) {
-                continuation = (last, draft.platform, ProcessInfo.processInfo.systemUptime)
                 return Receipt(draft, "needs_auth")
             }
             return Receipt(draft, "failed", reason: .editor)

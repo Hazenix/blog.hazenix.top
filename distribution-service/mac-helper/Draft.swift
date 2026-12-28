@@ -91,18 +91,37 @@ struct Draft: Codable {
         return editorAddress(url) == editor.absoluteString || (remoteId == nil && id(url) != nil)
     }
 
-    // 输入来自禁用原始 HTML 的 MarkdownIt。忽略 AX 图片占位符，保留词间分隔。
-    func matchesPastedText(_ actual: String) -> Bool {
-        let text = body.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+    // 输入来自禁用原始 HTML 的 MarkdownIt。
+    private func renderedText(_ html: String) -> String {
+        html.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
             .replacingOccurrences(of: "&quot;", with: "\"")
             .replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    private static let zhihuCaption = "添加图片注释，不超过 140 字（可选）"
+    private static let zhihuLinkBreak = "\u{200b}\n"
+
+    func matchesPastedText(_ actual: String) -> Bool {
         func visible(_ value: String) -> [Substring] {
             value.replacingOccurrences(of: "\u{fffc}", with: "").split(whereSeparator: \.isWhitespace)
         }
-        let expected = visible(text)
-        return !expected.isEmpty && expected == visible(actual)
+        let expected = visible(renderedText(body))
+        let received = visible(actual)
+        guard !expected.isEmpty else { return false }
+        if expected == received { return true }
+        guard platform == .zhihu else { return false }
+        // 知乎会在链接前插入零宽字符和换行，图片下显示图注提示。仅在原文对应节点匹配。
+        var annotated = body
+        if actual.contains(Self.zhihuLinkBreak) {
+            annotated = annotated.replacingOccurrences(of: "<a ", with: Self.zhihuLinkBreak + "<a ")
+        }
+        let caption = Self.zhihuCaption
+        if actual.contains(caption) {
+            annotated = annotated.replacingOccurrences(of: "<img [^>]*>", with: "\n\(caption)\n", options: .regularExpression)
+        }
+        return annotated != body && visible(renderedText(annotated)) == received
     }
 
     func matchesSavedBody(_ expected: String, _ actual: String) -> Bool {
@@ -116,7 +135,17 @@ struct Draft: Codable {
         func paragraphs(_ text: String) -> [String] {
             text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         }
-        return paragraphs(expected) == paragraphs(actual)
+        if paragraphs(expected) == paragraphs(actual) { return true }
+        // 仅当编辑器提示在重载后变化才用原文分别校验，普通段落仍逐行匹配。
+        guard platform == .zhihu, body.contains("<img ") || body.contains("<a "),
+              expected.contains(Self.zhihuCaption) != actual.contains(Self.zhihuCaption) ||
+              expected.contains(Self.zhihuLinkBreak) != actual.contains(Self.zhihuLinkBreak) else { return false }
+        func withoutHints(_ text: String) -> [String] {
+            paragraphs(text.replacingOccurrences(of: Self.zhihuLinkBreak, with: ""))
+                .filter { $0 != Self.zhihuCaption }
+        }
+        return withoutHints(expected) == withoutHints(actual) &&
+            matchesPastedText(expected) && matchesPastedText(actual)
     }
 
     // Chrome 的 AXValue 可能只含长文的可见部分。按 UTF-16 范围核对原文，不能把预览当全文。

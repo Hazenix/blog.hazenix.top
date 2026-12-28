@@ -166,6 +166,20 @@ struct Tests {
         let existing = Draft(taskId: UUID(), platform: .zhihu, title: "原题", remoteId: id, body: "<p>新正文</p>")
         assert(!existing.matchesPastedText("旧正文"))
         assert(!existing.matchesPastedText("新正"))
+        let illustrated = Draft(taskId: UUID(), platform: .zhihu, title: "带图", remoteId: nil,
+            body: "<p>首发于<a href=\"https://example.org\">博客</a></p>\n<p>效果图\n<img src=\"a\">\n<img src=\"b\">\n最后一段</p>")
+        let caption = "添加图片注释，不超过 140 字（可选）"
+        let withHints = "首发于\u{200b}\n博客\n效果图\n\(caption)\n\(caption)\n最后一段"
+        assert(illustrated.matchesPastedText(withHints))
+        assert(illustrated.matchesPastedText("首发于\u{200b}\n博客\n效果图\n最后一段"))
+        assert(illustrated.matchesSavedBody(withHints, "首发于博客\n效果图\n最后一段"))
+        assert(!illustrated.matchesSavedBody(withHints, "首发于博客 效果图 最后一段"))
+        assert(!illustrated.matchesPastedText(String(withHints.dropLast())))
+        assert(!illustrated.matchesPastedText(withHints + "\n" + caption))
+        assert(!illustrated.matchesPastedText("首发于博客\n\(caption)\n效果图\n\(caption)\n最后一段"))
+        assert(!illustrated.matchesPastedText("首发于博客\n效\u{200b}\n果图\n最后一段"))
+        assert(!existing.matchesPastedText("新正文\n" + caption))
+        assert(!illustrated.matchesSavedBody("首发于博客\n效果图\n最后一段", "首发于博客 效果图 最后一段"))
         let rich = Draft(taskId: UUID(), platform: .weixin, title: "富文本", remoteId: nil,
                          body: "<p>首段 &amp; &lt;code&gt;</p>\n<p><strong>末段</strong><img src=\"https://example.org/image\"></p>")
         assert(rich.matchesPastedText("首段 & <code>\n\n末段\u{fffc}"))
