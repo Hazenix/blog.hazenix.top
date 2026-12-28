@@ -82,10 +82,11 @@ test('公众号保留相对链接的完整目标，图片与普通链接共用�
 })
 
 test('公众号服务端保留裸网址原有的查询参数、中文路径与片段', async () => {
-  const markdown = 'https://example.org?x=1&y=2\n\nhttps://example.org/文档\n\nhttps://example.org#topic'
-  const { article } = await prepareArticle({ markdown }, {}, 'weixin')
-  assert.equal(keepExternalLinkText(article.html).trim(),
-    '<p>https://example.org?x=1&amp;y=2</p>\n<p>https://example.org/文档</p>\n<p>https://example.org#topic</p>')
+  const urls = ['https://example.org?x=1&y=2', 'https://example.org/文档', 'https://example.org#topic',
+    'https://example.org/a%20b?x=hello%20there']
+  const { article } = await prepareArticle({ markdown: urls.join('\n\n') }, {}, 'weixin')
+  const expected = urls.map(url => '<p>' + url.replaceAll('&', '&amp;') + '</p>').join('\n')
+  assert.equal(keepExternalLinkText(article.html).trim(), expected)
 })
 
 test('转存失败保留可访问的原图并提示，不能跳过下载校验或公众号素材要求', async t => {

@@ -66,6 +66,8 @@ export function accountLabel(id, account, { state: status }) {
 export function editorInput({ taskId, platform, title, remoteId, markdown, sourceUrl }) {
   if (!supported.includes(platform)) throw new Error('平台不支持本机分发')
   const md = new MarkdownIt({ html: false, linkify: true })
+  // 公众号去掉外链后只能复制文字，保留 %20 等编码，避免网址被空格截断。
+  if (platform === 'weixin') md.normalizeLinkText = value => value
   md.normalizeLink = href => {
     if (href.startsWith('#')) return href
     try {

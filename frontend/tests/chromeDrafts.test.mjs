@@ -65,7 +65,8 @@ test('公众号使用富文本，站外链接保留可见地址，清理留白�
 })
 
 test('公众号只去掉每个裸网址的重复后缀，不丢掉后文的引用和图片', () => {
-  for (const href of ['https://example.org?x=1&y=2', 'https://example.org/文档', 'https://example.org#topic']) {
+  for (const href of ['https://example.org?x=1&y=2', 'https://example.org/文档', 'https://example.org#topic',
+    'https://example.org/a%20b?x=hello%20there']) {
     const input = editorInput({ ...sample, platform: 'weixin', markdown: href })
     assert.equal(input.body.trim(), '<p>' + href.replaceAll('&', '&amp;') + '</p>')
   }
