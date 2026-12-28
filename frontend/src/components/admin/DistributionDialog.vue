@@ -44,20 +44,29 @@
         <h3 class="font-medium mb-2">各平台结果</h3>
         <el-alert v-if="pollError" type="warning" title="获取分发结果失败，正在自动重试" :closable="false" />
         <el-empty v-if="!records.length" description="尚未分发" :image-size="70" />
-        <div v-for="record in records" :key="record.platform" class="py-2 border-b border-gray-200 dark:border-gray-700">
+        <div v-for="record in results" :key="record.platform" class="py-2 border-b border-gray-200 dark:border-gray-700">
           <div class="flex items-center justify-between gap-3">
-            <span>{{ platformName(record.platform) }}</span>
+            <div class="flex flex-wrap items-center gap-x-3">
+              <span>{{ platformName(record.platform) }}</span>
+              <span v-if="record.updatedAt" class="text-xs text-gray-500 dark:text-gray-400">上次同步 {{ formatDate(record.updatedAt, 'MM-DD HH:mm') }}</span>
+            </div>
             <el-tag :type="statusType(record.state)" size="small">{{ statusText(record.state) }}</el-tag>
           </div>
           <p v-if="record.state === 'needs_auth' && accounts[record.platform]?.verified" class="text-sm text-gray-600 dark:text-gray-300 mt-1">上次分发时授权不可用，当前已恢复，可单独重试。</p>
           <p v-else-if="record.message" class="text-sm text-gray-600 dark:text-gray-300 mt-1">{{ record.message }}</p>
           <p v-if="record.coverStatus === 'uploaded'" class="text-xs text-green-700 mt-1">封面已上传</p>
-          <p v-else-if="record.coverStatus === 'unsupported'" class="text-xs text-amber-700 mt-1">该平台暂未自动设置封面</p>
+          <template v-else-if="optionalCover(record.platform)">
+            <p v-if="record.state === 'draft' && ['unsupported', 'failed'].includes(record.coverStatus)" class="text-xs text-gray-500 dark:text-gray-400 mt-1">封面可在平台补充，不影响草稿保存</p>
+          </template>
+          <p v-else-if="record.coverStatus === 'unsupported'" class="text-xs text-gray-500 dark:text-gray-400 mt-1">该平台暂未自动设置封面</p>
           <p v-else-if="record.coverStatus === 'failed' && !record.message?.includes('封面未成功')" class="text-xs text-amber-700 mt-1">封面未成功</p>
-          <el-button v-if="!readOnly && canRetry(record)"
-            link type="primary" class="mr-3" :disabled="!ready || !accounts[record.platform]?.connected"
-            @click="distribute(record.platform)">仅重试{{ platformName(record.platform) }}</el-button>
-          <a v-if="record.remoteUrl" :href="record.remoteUrl" target="_blank" rel="noopener noreferrer" class="text-sm text-blue-600 hover:underline">查看平台稿件</a>
+          <div v-if="!inProgress(record) || record.remoteId || record.remoteUrl" class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
+            <a v-if="record.link" :href="record.link.href" target="_blank" rel="noopener noreferrer"
+              class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline">{{ record.link.label }}</a>
+            <el-button v-if="!readOnly && canRetry(record)"
+              link type="primary" :disabled="!ready || !accounts[record.platform]?.connected"
+              @click="distribute(record.platform)">仅重试{{ platformName(record.platform) }}</el-button>
+          </div>
         </div>
       </section>
     </div>
@@ -93,7 +102,8 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api/admin'
-import { isSuccess } from '@/utils/helpers'
+import { formatDate, isSuccess } from '@/utils/helpers'
+import { canRetry, draftLink, optionalCover } from '@/utils/distributionResults'
 import DistributionFields from './DistributionFields.vue'
 import { accountLabel, accountsWithChrome, helperStatus, writeDraft } from '@/utils/chromeDrafts'
 
@@ -120,8 +130,16 @@ const chromeHint = computed(() => ({
 })[chrome.value.state])
 const localLogin = computed(() => platforms.some(platform => accounts.value[platform.id]?.loginMode === 'local'))
 const records = ref([])
+const results = computed(() => records.value.map(record => ({ ...record, link: draftLink(record) })))
 const unstarted = ref([])
 const selected = reactive(Object.fromEntries(platforms.map(platform => [platform.id, false])))
+const saved = record => ['draft', 'review', 'published'].includes(record.state)
+// 轮询和本机回执都可能晚于用户勾选。只移除刚刚完成的平台，保留手动选择的旧稿。
+watch(records, (next, previous) => {
+  for (const row of next) {
+    if (saved(row) && !previous.some(old => old.platform === row.platform && saved(old))) selected[row.platform] = false
+  }
+}, { flush: 'sync' })
 const selectedIds = computed(() => platforms.filter(platform => selected[platform.id]).map(platform => platform.id))
 const config = reactive({ introTemplate: '', platformRules: '{}' })
 const ruleForm = reactive({ csdnCategory: '', juejinCategoryId: '', juejinTagIds: [] })
@@ -160,8 +178,6 @@ let recordTimer
 let screenshotTimer
 
 const platformName = id => platforms.find(platform => platform.id === id)?.name || id
-const canRetry = record => ['failed', 'pending', 'needs_auth'].includes(record.state) ||
-  record.coverStatus === 'failed' || (record.state === 'draft' && record.message?.includes('正文图片转存失败'))
 const statusText = state => ({ queued: '排队中', running: '处理中', chrome: '本机 Chrome 保存中', published: '已公开', review: '待审核', draft: '草稿', pending: '待处理', needs_auth: '待授权', failed: '失败' })[state] || state
 const statusType = state => ({ published: 'success', review: 'warning', draft: 'info', pending: 'warning', needs_auth: 'warning', failed: 'danger' })[state] || 'info'
 
@@ -192,7 +208,8 @@ function setAccounts(next, status, initial = false) {
   serverAccounts.value = next
   chrome.value = status
   for (const { id } of platforms) {
-    if (initial || !accounts.value[id]?.connected) selected[id] = !!accounts.value[id]?.connected
+    if (!accounts.value[id]?.connected) selected[id] = false
+    else if (initial) selected[id] = !records.value.some(row => row.platform === id && saved(row))
   }
 }
 
@@ -261,8 +278,8 @@ async function load() {
     ruleForm.juejinCategoryId = String(existingRules.juejin?.categoryId || '')
     ruleForm.juejinTagIds = (existingRules.juejin?.tagIds || []).map(String)
     savedSettings.value = settingsSnapshot()
-    setAccounts(accountResponse.data || {}, status, true)
     records.value = recordResponse.data || []
+    setAccounts(accountResponse.data || {}, status, true)
     schedulePoll(version)
   } catch {
     if (version === generation) serviceError.value = '无法加载分发设置、授权状态或文章记录'
@@ -322,8 +339,8 @@ async function distribute(retryPlatform) {
   const warnings = []
   if (retryPlatform && dirty.value) warnings.push('将保存修改后的全局设置，并仅重试' + platformName(retryPlatform) + '。')
   if (targets.some(record => record.remoteId)) warnings.push('再次同步会覆盖已有稿件的标题和正文，包括平台上的手工修改。')
-  if (targets.some(record => record.state === 'pending' && !record.remoteId)) {
-    warnings.push('上次分发结果未确认，请先在平台核对，以免重复建稿。')
+  if (targets.some(record => ['pending', 'draft'].includes(record.state) && !record.remoteId)) {
+    warnings.push('上次分发未取得稿号，请先在平台核对，以免重复建稿。')
   }
   submitting.value = true
   try {
@@ -363,7 +380,9 @@ async function distribute(retryPlatform) {
         if (!isSuccess(task) || data?.platform !== id || !data.taskId) throw new Error('本机任务创建失败')
         registered = true
         if (version === generation) {
-          records.value = [...records.value.filter(row => row.platform !== id), { platform: id, state: 'chrome' }]
+          const previous = records.value.find(row => row.platform === id)
+          records.value = [...records.value.filter(row => row.platform !== id),
+            { platform: id, state: 'chrome', remoteId: data.remoteId, remoteUrl: previous?.remoteUrl }]
         }
         const receipt = version === generation ? await writeDraft(data)
           : { taskId: data.taskId, state: 'failed', reason: 'foreground' }
