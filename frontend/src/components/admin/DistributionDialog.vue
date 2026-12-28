@@ -55,10 +55,12 @@
           <p v-if="record.state === 'needs_auth' && accounts[record.platform]?.verified" class="text-sm text-gray-600 dark:text-gray-300 mt-1">上次分发时授权不可用，当前已恢复，可单独重试。</p>
           <p v-else-if="record.message" class="text-sm text-gray-600 dark:text-gray-300 mt-1">{{ record.message }}</p>
           <p v-if="record.coverStatus === 'uploaded'" class="text-xs text-green-700 mt-1">封面已上传</p>
-          <p v-else-if="optionalCover(record.platform) && ['unsupported', 'failed'].includes(record.coverStatus)" class="text-xs text-gray-500 dark:text-gray-400 mt-1">封面可在平台补充，不影响草稿保存</p>
+          <template v-else-if="optionalCover(record.platform)">
+            <p v-if="record.state === 'draft' && ['unsupported', 'failed'].includes(record.coverStatus)" class="text-xs text-gray-500 dark:text-gray-400 mt-1">封面可在平台补充，不影响草稿保存</p>
+          </template>
           <p v-else-if="record.coverStatus === 'unsupported'" class="text-xs text-gray-500 dark:text-gray-400 mt-1">该平台暂未自动设置封面</p>
           <p v-else-if="record.coverStatus === 'failed' && !record.message?.includes('封面未成功')" class="text-xs text-amber-700 mt-1">封面未成功</p>
-          <div v-if="!inProgress(record)" class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
+          <div v-if="!inProgress(record) || record.remoteId || record.remoteUrl" class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
             <a v-if="record.link" :href="record.link.href" target="_blank" rel="noopener noreferrer"
               class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline">{{ record.link.label }}</a>
             <el-button v-if="!readOnly && canRetry(record)"
@@ -199,7 +201,8 @@ function setAccounts(next, status, initial = false) {
   serverAccounts.value = next
   chrome.value = status
   for (const { id } of platforms) {
-    if (initial || !accounts.value[id]?.connected) selected[id] = !!accounts.value[id]?.connected
+    if (!accounts.value[id]?.connected) selected[id] = false
+    else if (initial) selected[id] = !records.value.some(row => row.platform === id && ['draft', 'review', 'published'].includes(row.state))
   }
 }
 
@@ -268,8 +271,8 @@ async function load() {
     ruleForm.juejinCategoryId = String(existingRules.juejin?.categoryId || '')
     ruleForm.juejinTagIds = (existingRules.juejin?.tagIds || []).map(String)
     savedSettings.value = settingsSnapshot()
-    setAccounts(accountResponse.data || {}, status, true)
     records.value = recordResponse.data || []
+    setAccounts(accountResponse.data || {}, status, true)
     schedulePoll(version)
   } catch {
     if (version === generation) serviceError.value = '无法加载分发设置、授权状态或文章记录'
@@ -329,8 +332,8 @@ async function distribute(retryPlatform) {
   const warnings = []
   if (retryPlatform && dirty.value) warnings.push('将保存修改后的全局设置，并仅重试' + platformName(retryPlatform) + '。')
   if (targets.some(record => record.remoteId)) warnings.push('再次同步会覆盖已有稿件的标题和正文，包括平台上的手工修改。')
-  if (targets.some(record => record.state === 'pending' && !record.remoteId)) {
-    warnings.push('上次分发结果未确认，请先在平台核对，以免重复建稿。')
+  if (targets.some(record => ['pending', 'draft'].includes(record.state) && !record.remoteId)) {
+    warnings.push('上次分发未取得稿号，请先在平台核对，以免重复建稿。')
   }
   submitting.value = true
   try {
@@ -370,7 +373,9 @@ async function distribute(retryPlatform) {
         if (!isSuccess(task) || data?.platform !== id || !data.taskId) throw new Error('本机任务创建失败')
         registered = true
         if (version === generation) {
-          records.value = [...records.value.filter(row => row.platform !== id), { platform: id, state: 'chrome' }]
+          const previous = records.value.find(row => row.platform === id)
+          records.value = [...records.value.filter(row => row.platform !== id),
+            { platform: id, state: 'chrome', remoteId: data.remoteId, remoteUrl: previous?.remoteUrl }]
         }
         const receipt = version === generation ? await writeDraft(data)
           : { taskId: data.taskId, state: 'failed', reason: 'foreground' }
