@@ -321,12 +321,19 @@ final class Editor {
         let previous = continuation
         continuation = nil
         guard let browser = NSWorkspace.shared.frontmostApplication, browser.bundleIdentifier == ChromeAccess.bundleID,
-              let chromeURL = browser.bundleURL else { return interrupted }
+              let chromeURL = browser.bundleURL else {
+            log.error("Chrome is not the foreground application")
+            return interrupted
+        }
         pid = browser.processIdentifier
         app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app!, 1)
         // Chrome 首次开启无障碍树时，窗口可能先于网页节点出现。
-        guard let start = wait(3, { page() }), let startURL = start.url else {
+        let source: (AXUIElement, URL)? = wait(3) {
+            guard let page = page(), let url = page.url else { return nil }
+            return (page, url)
+        }
+        guard let (start, startURL) = source else {
             log.error("Could not locate the foreground article page")
             return interrupted
         }
@@ -334,8 +341,14 @@ final class Editor {
             draft.canFollow($0.platform, secondsElapsed: ProcessInfo.processInfo.systemUptime - $0.finished,
                             samePage: CFEqual($0.page, start))
         } ?? false
-        guard startURL.absoluteString == Request.origin + "/admin/articles" || fromBatch,
-              openEditor(draft.editor, in: chromeURL, from: start) else { return interrupted }
+        guard startURL.absoluteString == Request.origin + "/admin/articles" || fromBatch else {
+            log.error("Foreground document is not the article manager or the previous editor")
+            return interrupted
+        }
+        guard openEditor(draft.editor, in: chromeURL, from: start) else {
+            log.error("Could not open editor in the originating Chrome instance")
+            return interrupted
+        }
         func unavailable() -> Receipt {
             guard let last = page() else { return interrupted }
             if !CFEqual(start, last), let url = last.url, draft.isSignIn(url) {
@@ -366,7 +379,8 @@ final class Editor {
             if editor == nil { log.error("Did not reach a recognized editor address") }
             else if target.interrupted { log.error("Editor changed before input") }
             else { log.error("Editor fields unavailable") }
-            if let editor, let last = page(), CFEqual(last, editor), let url = last.url, draft.isSignIn(url) { return unavailable() }
+            // 登录重定向会替换整份文档。仅在尚未写入时按平台的登录地址判定。
+            if let last = page(), !CFEqual(last, start), let url = last.url, draft.isSignIn(url) { return unavailable() }
             return target.interrupted ? interrupted : unavailable()
         }
         // 新建页如果恢复了旧的本地草稿，不能覆盖这份未关联的稿件。
