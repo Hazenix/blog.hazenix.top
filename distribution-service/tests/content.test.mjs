@@ -81,6 +81,13 @@ test('公众号保留相对链接的完整目标，图片与普通链接共用�
   assert.ok(keepExternalLinkText(article.html).includes('前文（https://example.org/article/42）'))
 })
 
+test('公众号服务端保留裸网址原有的查询参数、中文路径与片段', async () => {
+  const markdown = 'https://example.org?x=1&y=2\n\nhttps://example.org/文档\n\nhttps://example.org#topic'
+  const { article } = await prepareArticle({ markdown }, {}, 'weixin')
+  assert.equal(keepExternalLinkText(article.html).trim(),
+    '<p>https://example.org?x=1&amp;y=2</p>\n<p>https://example.org/文档</p>\n<p>https://example.org#topic</p>')
+})
+
 test('转存失败保留可访问的原图并提示，不能跳过下载校验或公众号素材要求', async t => {
   const source = 'https://93.184.216.34/image.png'
   const markdown = '![正文](' + source + ')\n\n![同图](' + source + ')\n\n结尾'
