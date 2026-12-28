@@ -64,6 +64,21 @@ test('公众号使用富文本，站外链接保留可见地址，清理留白�
   assert.doesNotMatch(draft.body, /<script>|spacer|\[toc\]|首发/)
 })
 
+test('公众号只去掉每个裸网址的重复后缀，不丢掉后文的引用和图片', () => {
+  for (const href of ['https://example.org?x=1&y=2', 'https://example.org/文档', 'https://example.org#topic',
+    'https://example.org/a%20b?x=hello%20there']) {
+    const input = editorInput({ ...sample, platform: 'weixin', markdown: href })
+    assert.equal(input.body.trim(), '<p>' + href.replaceAll('&', '&amp;') + '</p>')
+  }
+  const url = 'https://example.org/theme'
+  const markdown = '官网：' + url + '\n\n再次引用 ' + url + '\n\n![图](/a.png)'
+  const body = editorInput({ ...sample, platform: 'weixin', markdown }).body
+  assert.equal(body.split(url).length - 1, 2)
+  assert.doesNotMatch(body, /<a /)
+  assert.match(body, /<img src="https:\/\/example.org\/a.png"/)
+  assert.ok(editorInput({ ...sample, platform: 'zhihu', markdown }).body.includes('<a href="' + url + '">'))
+})
+
 test('旧版助手在线时只切换两个平台，不冒充已验证登录', () => {
   const accounts = { zhihu: { saved: true, connected: false }, juejin: { verified: true } }
   const active = accountsWithChrome(accounts, legacy)
