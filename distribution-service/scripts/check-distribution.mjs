@@ -83,6 +83,38 @@ try {
   await retry
   assert.deepEqual(posts, [['csdn', 'juejin'], 'zhihu', 'zhihu', 'aliyun', 'weixin', ['csdn']])
   console.log('PASS 登记失败、本机中断、继续分发、取消覆盖、仅重试 CSDN')
+
+  const results = page.getByRole('heading', { name: '各平台结果' }).locator('..')
+  async function checkRow(name, href, retry) {
+    const row = results.locator(':scope > div').filter({ has: page.getByText(name, { exact: true }) })
+    await row.waitFor({ timeout: 4000 })
+    assert.deepEqual(await row.locator('a').evaluateAll(links => links.map(link => link.href)), [href], name)
+    assert.equal(await row.getByRole('button', { name: /仅重试/ }).count(), retry ? 1 : 0, name)
+  }
+  await click('关闭')
+  records.set('zhihu', { platform: 'zhihu', state: 'failed', message: '本机助手未能填写草稿' })
+  records.set('aliyun', { platform: 'aliyun', state: 'pending', message: '本机 Chrome 未确认保存结果' })
+  records.set('weixin', { platform: 'weixin', state: 'failed', message: '未找到编辑器' })
+  await click('同步')
+  await checkRow('知乎', 'https://www.zhihu.com/creator/manage/creation/draft?type=article', true)
+  await checkRow('阿里云开发者社区', 'https://developer.aliyun.com/article/new', true)
+  await checkRow('微信公众号', 'https://mp.weixin.qq.com/', true)
+
+  await click('关闭')
+  const id = '9223372036854775809'
+  records.set('zhihu', { platform: 'zhihu', state: 'draft', remoteId: id, coverStatus: 'failed' })
+  records.set('aliyun', { platform: 'aliyun', state: 'draft', remoteId: '222', coverStatus: 'unsupported' })
+  await click('同步')
+  await checkRow('知乎', 'https://zhuanlan.zhihu.com/p/' + id + '/edit', false)
+  await checkRow('阿里云开发者社区', 'https://developer.aliyun.com/article/new?edit=222', false)
+  await click('关闭')
+  article.status = 1
+  await page.reload()
+  await click('分发记录')
+  await checkRow('知乎', 'https://zhuanlan.zhihu.com/p/' + id + '/edit', false)
+  await checkRow('微信公众号', 'https://mp.weixin.qq.com/', false)
+  assert.equal(await results.getByRole('button', { name: /仅重试/ }).count(), 0)
+  console.log('PASS 无稿号平台入口、重开按原号直达、封面异常不重试、只读分发记录')
 } finally {
   await browser.close()
 }
