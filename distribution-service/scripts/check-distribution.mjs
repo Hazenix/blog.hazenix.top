@@ -114,6 +114,7 @@ try {
   records.set('aliyun', { platform: 'aliyun', state: 'draft', remoteId: '222', coverStatus: 'unsupported', message: '草稿已更新' })
   await results.getByText('草稿已更新').waitFor({ timeout: 6500 })
   await checkRow('阿里云开发者社区', 'https://developer.aliyun.com/article/new?edit=222', false)
+  assert.equal(await page.getByRole('checkbox', { name: '阿里云开发者社区' }).isChecked(), false)
   assert.equal(await results.getByText(/封面可在平台补充/).count(), 2)
   await click('关闭')
   records.set('aliyun', { platform: 'aliyun', state: 'draft', remoteUrl: 'https://developer.aliyun.com/article/new?edit=222' })

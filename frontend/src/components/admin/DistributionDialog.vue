@@ -133,6 +133,13 @@ const records = ref([])
 const results = computed(() => records.value.map(record => ({ ...record, link: draftLink(record) })))
 const unstarted = ref([])
 const selected = reactive(Object.fromEntries(platforms.map(platform => [platform.id, false])))
+const saved = record => ['draft', 'review', 'published'].includes(record.state)
+// 轮询和本机回执都可能晚于用户勾选。只移除刚刚完成的平台，保留手动选择的旧稿。
+watch(records, (next, previous) => {
+  for (const row of next) {
+    if (saved(row) && !previous.some(old => old.platform === row.platform && saved(old))) selected[row.platform] = false
+  }
+}, { flush: 'sync' })
 const selectedIds = computed(() => platforms.filter(platform => selected[platform.id]).map(platform => platform.id))
 const config = reactive({ introTemplate: '', platformRules: '{}' })
 const ruleForm = reactive({ csdnCategory: '', juejinCategoryId: '', juejinTagIds: [] })
@@ -202,7 +209,7 @@ function setAccounts(next, status, initial = false) {
   chrome.value = status
   for (const { id } of platforms) {
     if (!accounts.value[id]?.connected) selected[id] = false
-    else if (initial) selected[id] = !records.value.some(row => row.platform === id && ['draft', 'review', 'published'].includes(row.state))
+    else if (initial) selected[id] = !records.value.some(row => row.platform === id && saved(row))
   }
 }
 
