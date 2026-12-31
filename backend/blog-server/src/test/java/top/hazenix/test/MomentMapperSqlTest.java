@@ -21,6 +21,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MomentMapperSqlTest {
 
     @Test
+    void countPublishedWords_includesPublishedArticlesAndMoments() throws IOException {
+        String sql = boundSql("mapper/ArticleMapper.xml",
+                "top.hazenix.mapper.ArticleMapper.countPublishedWords", null);
+
+        assertTrue(sql.contains("where status = 0"));
+        assertFalse(sql.contains("category_id"));
+        assertTrue(sql.contains("char_length"));
+        assertTrue(sql.contains("[[:space:]]"));
+    }
+
+    @Test
     void pageMoments_filtersByTagNameInDatabase() throws IOException {
         Map<String, Object> params = new HashMap<>();
         params.put("keyword", null);
