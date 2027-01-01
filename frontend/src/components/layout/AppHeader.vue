@@ -11,11 +11,11 @@
         <img :src="avatarUrl" alt="Menu"
              class="w-8 h-8 rounded-full"
              @error="onAvatarError" />
-        <span class="text-sm font-semibold text-gray-800 dark:text-gray-200">Hazenix 的后端札记</span>
+        <span class="text-sm max-[360px]:sr-only font-semibold text-gray-800 dark:text-gray-200">Hazenix 的后端札记</span>
       </div>
     </div>
     
-    <nav class="hidden md:flex items-center space-x-8 text-gray-600 dark:text-gray-400">
+    <nav class="hidden md:flex items-center space-x-4 lg:space-x-8 whitespace-nowrap text-gray-600 dark:text-gray-400">
       <router-link to="/home" class="hover:text-primary">首页</router-link>
       
       <!-- 文章下拉菜单 -->
@@ -83,8 +83,8 @@
       </el-dropdown>
     </nav>
     
-    <div class="flex items-center space-x-3 md:space-x-4" style="margin-right: 20px;">
-      <el-button link @click="openSearch" class="hidden md:inline-flex">
+    <div class="flex items-center space-x-1 min-[380px]:space-x-3 md:space-x-4" style="margin-right: 20px;">
+      <el-button link aria-label="搜索" @click="openSearch" class="hidden md:inline-flex">
         <el-icon><Search /></el-icon>
       </el-button>
       <el-button link @click="openGithub">
@@ -109,7 +109,7 @@
         </template>
       </el-dropdown>
 
-      <el-button v-else link @click="openLogin">
+      <el-button v-else link aria-label="登录" @click="openLogin">
         <el-icon><User/></el-icon>
       </el-button>
       
@@ -420,7 +420,6 @@ nav a, nav .more-trigger, nav .article-link {
 .more-trigger {
   font-size: 17px; 
   font-weight: 500;
-  color: #4B5563;
   border: none !important;
   outline: none !important;
   box-shadow: none !important;
@@ -429,17 +428,14 @@ nav a, nav .more-trigger, nav .article-link {
 }
 
 /* 确保更多选项的样式与其他导航项一致 */
-.more-dropdown {
+.more-dropdown,
+.article-dropdown {
   display: inline-block;
+  color: inherit;
 }
 
 .more-dropdown:hover .more-trigger {
   color: var(--el-color-primary);
-}
-
-/* 文章下拉菜单样式 */
-.article-dropdown {
-  display: inline-block;
 }
 
 .article-menu-wrapper {
@@ -449,7 +445,6 @@ nav a, nav .more-trigger, nav .article-link {
 .article-link {
   font-size: 17px;
   font-weight: 500;
-  color: #4B5563;
   text-decoration: none;
   border: none !important;
   outline: none !important;

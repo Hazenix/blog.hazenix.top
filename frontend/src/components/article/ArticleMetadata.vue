@@ -30,7 +30,7 @@
     </div>
 
     <!-- 分类和标签 -->
-    <div class="metadata-tags-row">
+    <div v-if="categoryName || tags?.length" class="metadata-tags-row">
       <!-- 分类 -->
       <div v-if="categoryName" class="metadata-item">
         <el-icon class="metadata-icon"><Folder /></el-icon>
@@ -50,7 +50,6 @@
             :key="tag.id || tag"
             size="small"
             type="info"
-            class="tag-item"
           >
             {{ tag.name || tag }}
           </el-tag>
@@ -143,31 +142,25 @@ const estimatedReadingTime = computed(() => {
 
 <style scoped>
 .article-metadata {
-  @apply space-y-4 text-sm;
+  @apply flex flex-wrap items-center gap-x-5 gap-y-2 text-sm;
 }
 
-.metadata-row {
-  @apply flex flex-wrap items-center gap-4 text-gray-600 dark:text-gray-400;
-}
-
+.metadata-row,
 .metadata-tags-row {
-  @apply flex flex-wrap items-center gap-4;
+  @apply flex flex-wrap items-center gap-x-4 gap-y-2;
 }
 
 .metadata-item {
   @apply flex items-center text-gray-600 dark:text-gray-400;
 }
 
-.metadata-icon {
-  @apply mr-1 text-gray-500 dark:text-gray-500;
-}
-
+.metadata-icon,
 .metadata-label {
-  @apply font-medium mr-2;
+  @apply mr-1;
 }
 
 .metadata-value {
-  @apply text-gray-900 dark:text-gray-100 font-medium;
+  @apply tabular-nums;
 }
 
 .metadata-text {
@@ -182,30 +175,14 @@ const estimatedReadingTime = computed(() => {
   @apply flex flex-wrap gap-1 ml-1;
 }
 
-.tag-item {
-  @apply cursor-pointer transition-colors hover:bg-blue-100 dark:hover:bg-blue-900/30;
-}
-
 /* 移动端适配 */
 @media (max-width: 768px) {
-  .metadata-row {
-    @apply flex-col items-start gap-2;
-  }
-  
-  .metadata-tags-row {
-    @apply flex-col items-start gap-2;
-  }
-  
   .metadata-item {
     @apply flex-wrap;
   }
   
   .metadata-label {
     @apply min-w-0 flex-shrink-0;
-  }
-  
-  .tags-container {
-    @apply mt-1;
   }
 }
 </style>

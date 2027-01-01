@@ -1,5 +1,5 @@
 <template>
-  <el-button link @click="themeStore.toggleTheme()" class="theme-toggle-button">
+  <el-button link :aria-label="themeStore.isDark ? '切换到日间模式' : '切换到夜间模式'" @click="themeStore.toggleTheme()" class="theme-toggle-button">
     <el-icon v-if="themeStore.isDark"><Moon /></el-icon>
     <el-icon v-else><Sunny /></el-icon>
   </el-button>

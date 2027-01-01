@@ -308,7 +308,6 @@ onUnmounted(() => {
 <style scoped>
 .message-board {
   @apply min-h-screen;
-  background-color: rgb(255, 255, 255);
 }
 
 .article-container {
@@ -353,8 +352,8 @@ onUnmounted(() => {
 .article-sidebar {
   @apply space-y-6;
   position: sticky;
-  top: 2rem;
-  max-height: calc(100vh - 4rem);
+  top: 5rem;
+  max-height: calc(100vh - 6rem);
   overflow-y: auto;
 }
 

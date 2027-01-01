@@ -973,88 +973,55 @@ defineExpose({
   }
 }
 
-/* 暗色主题支持 */
-@media (prefers-color-scheme: dark) {
-  .login-card {
-    background: #1a1a1a;
-    color: #fff;
-  }
-  
-  .login-title {
-    color: #fff;
-  }
-  
-  .login-subtitle {
-    color: #ccc;
-  }
-  
-  .form-label {
-    color: #fff;
-  }
-  
-  .captcha-image {
-    background: #2a2a2a;
-    border-color: #444;
-  }
-  
-  .captcha-text {
-    color: #fff;
-  }
-  
-  .register-btn {
-    background: #2a2a2a;
-    border-color: #444;
-    color: #409eff;
-  }
-  
-  .register-btn:hover {
-    background: #333;
-  }
-  
-  .divider-text {
-    background: #1a1a1a;
-    color: #ccc;
-  }
-  
-  .email-login-btn {
-    background: #409eff;
-  }
-  
-  .email-login-btn:hover {
-    background: #66b1ff;
-  }
-  
-  .github-login-btn,
-  .google-login-btn {
-    background: #2a2a2a;
-    border-color: #444;
-    color: #fff;
-  }
-  
-  .github-login-btn:hover,
-  .google-login-btn:hover {
-    background: #333;
-    border-color: #555;
-  }
-  
-  .wechat-login-btn {
-    background: #2a2a2a;
-    border-color: #07C160;
-    color: #07C160;
-  }
+/* 与页面和 Element Plus 使用相同的主题开关 */
+.dark .login-card,
+.dark .divider-text {
+  @apply bg-gray-800 text-gray-300;
+}
 
-  .wechat-login-btn:hover {
-    background: #1a3a1a;
-    border-color: #07C160;
-  }
+.dark .login-title,
+.dark .form-label,
+.dark .captcha-text,
+.dark .close-btn:hover,
+.dark .back-btn:hover {
+  @apply text-gray-100;
+}
 
-  .back-btn {
-    color: #ccc;
-  }
-  
-  .back-btn:hover {
-    color: #fff;
-  }
+.dark .login-subtitle,
+.dark .close-btn,
+.dark .back-btn {
+  @apply text-gray-300;
+}
+
+.dark .captcha-image,
+.dark .register-btn,
+.dark .github-login-btn,
+.dark .google-login-btn {
+  @apply bg-gray-900 border-gray-600 text-gray-100;
+}
+
+.dark .register-btn {
+  @apply text-blue-300;
+}
+
+.dark .form-input :deep(.el-input__wrapper) {
+  @apply bg-gray-900 border-gray-600;
+}
+
+.dark .form-input :deep(.el-input__wrapper.is-focus),
+.dark .form-input :deep(.el-input__wrapper:hover) {
+  @apply border-blue-400;
+}
+
+.dark .divider::before,
+.dark .register-btn:hover,
+.dark .github-login-btn:hover,
+.dark .google-login-btn:hover {
+  @apply bg-gray-700;
+}
+
+.dark .wechat-login-btn {
+  @apply bg-gray-900 hover:bg-green-900;
 }
 </style>
 

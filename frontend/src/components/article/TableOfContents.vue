@@ -1,20 +1,23 @@
 <template>
-  <!-- 桌面端：保持不变 -->
-  <div v-if="!isMobile" class="toc-container mt-[50px]">
-    <div class="scroll-progress" @click="scrollToTop">
-      <div class="progress-text">
-        {{ scrollProgress }}% ↑ 返回顶部
-      </div>
+  <div v-if="!isMobile" class="toc-container">
+    <div class="article-stats">
+      <button type="button" class="scroll-progress" @click="scrollToTop">
+        <span class="tabular-nums">{{ scrollProgress }}%</span>
+        <el-icon><ArrowUp /></el-icon>
+        返回顶部
+      </button>
+      <span v-if="article" class="flex items-center gap-1">
+        <el-icon><ChatDotRound /></el-icon>
+        <span class="sr-only">评论数</span>
+        {{ article.commentCount || article.comments || 0 }}
+      </span>
     </div>
 
-    <div class="toc-header">
+    <div v-if="tocItems.length" class="toc-content">
       <h3 class="toc-title">
         <el-icon class="mr-2"><Document /></el-icon>
         目录
       </h3>
-    </div>
-
-    <div v-if="tocItems.length > 0" class="toc-content">
       <nav class="toc-nav">
         <ul class="toc-list">
           <li
@@ -37,21 +40,10 @@
         </ul>
       </nav>
     </div>
-
-    <div v-else class="toc-empty">
-      <p class="text-sm text-gray-500 dark:text-gray-400">暂无目录</p>
-    </div>
-
-    <div v-if="article" class="article-stats flex pl-10">
-      <div class="stats-item flex w-1/2 mb-2">
-        <el-icon class="stats-icon"><ChatDotRound /></el-icon>
-        <span class="stats-text"> {{ article.commentCount || article.comments || 0 }}</span>
-      </div>
-    </div>
   </div>
 
-  <!-- 移动端：悬浮目录按钮 -->
-  <div v-else class="toc-float-wrapper">
+  <!-- 没有小标题时不显示悬浮目录 -->
+  <div v-else-if="tocItems.length" class="toc-float-wrapper">
     <teleport to="body">
       <transition name="toc-backdrop-fade">
         <div v-show="mobileTocExpanded" class="toc-backdrop" @click="closeMobileToc"></div>
@@ -72,7 +64,7 @@
         </button>
 
         <div id="toc-float-panel" v-show="mobileTocExpanded" class="toc-float-panel">
-          <div v-if="tocItems.length > 0" class="toc-float-content">
+          <div class="toc-float-content">
             <nav>
               <ul class="toc-list">
                 <li
@@ -95,9 +87,6 @@
               </ul>
             </nav>
           </div>
-          <div v-else class="toc-empty">
-            <p class="text-sm text-gray-500 dark:text-gray-400">暂无目录</p>
-          </div>
         </div>
       </div>
     </teleport>
@@ -105,8 +94,8 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
-import { Document, Star, Collection, Share, View, ChatDotRound, ArrowDown, ArrowLeft } from '@element-plus/icons-vue'
+import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { Document, ChatDotRound, ArrowDown, ArrowLeft, ArrowUp } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
 
 const props = defineProps({
@@ -289,6 +278,7 @@ const updateToc = () => {
 }
 
 const syncTocIdsFromDOM = () => {
+  if (!tocItems.value.length) return
   const articleContent = document.querySelector('.markdown-content, .article-body, .prose')
   const searchContainer = articleContent || document
 
@@ -480,7 +470,7 @@ const handleTocClick = (id) => {
     }
 
     if (element) {
-      const offset = 100
+      const offset = props.isMobile ? 120 : 80
       const elementPosition = element.getBoundingClientRect().top + window.pageYOffset
       const offsetPosition = Math.max(0, elementPosition - offset)
 
@@ -513,7 +503,7 @@ const handleTocClick = (id) => {
 const updateScrollProgress = () => {
   const scrollTop = window.pageYOffset || document.documentElement.scrollTop
   const docHeight = document.documentElement.scrollHeight - document.documentElement.clientHeight
-  const progress = Math.round((scrollTop / docHeight) * 100)
+  const progress = docHeight > 0 ? Math.round((scrollTop / docHeight) * 100) : 0
   scrollProgress.value = Math.min(100, Math.max(0, progress))
 }
 
@@ -568,7 +558,6 @@ const scrollToTop = () => {
 }
 
 onMounted(() => {
-  updateToc()
   window.addEventListener('scroll', handleScroll)
   setTimeout(() => {
     updateActiveHeading()
@@ -589,34 +578,20 @@ watch(() => props.content, () => {
 
 <style scoped>
 /* 桌面端样式 */
-.toc-container {
-  @apply bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700;
-  position: relative;
-  z-index: 10;
+.article-stats {
+  @apply flex items-center justify-between gap-2 px-5 py-2 text-sm text-gray-600 dark:text-gray-400;
 }
 
 .scroll-progress {
-  @apply p-4 border-b border-gray-200 dark:border-gray-700 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-900/20 dark:to-indigo-900/20;
-}
-
-.progress-text {
-  @apply text-sm text-gray-600 dark:text-gray-400 cursor-pointer hover:text-blue-600 dark:hover:text-blue-400 transition-colors font-medium;
-}
-
-.toc-header {
-  @apply p-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/50;
+  @apply flex items-center gap-2 py-2 hover:text-blue-600 dark:hover:text-blue-300 transition-colors;
 }
 
 .toc-title {
-  @apply text-lg font-semibold text-gray-900 dark:text-gray-100 m-0 flex items-center;
+  @apply text-base font-semibold text-gray-900 dark:text-gray-100 mx-3 mb-2 flex items-center;
 }
 
 .toc-content {
-  @apply p-4;
-}
-
-.toc-nav {
-  @apply space-y-1;
+  @apply px-2 py-4 border-t border-gray-200 dark:border-gray-700;
 }
 
 .toc-list {
@@ -637,30 +612,11 @@ watch(() => props.content, () => {
 .toc-link {
   @apply block py-2 px-3 text-sm text-gray-700 dark:text-gray-300 rounded-md transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-blue-600 dark:hover:text-blue-400;
   text-decoration: none;
+  overflow-wrap: anywhere;
 }
 
 .toc-active .toc-link {
   @apply bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-medium;
-}
-
-.toc-empty {
-  @apply p-4 text-center;
-}
-
-.article-stats {
-  @apply p-4 border-t border-gray-200 dark:border-gray-700 space-y-2;
-}
-
-.stats-item {
-  @apply flex items-center text-sm text-gray-600 dark:text-gray-400;
-}
-
-.stats-icon {
-  @apply mr-2 text-gray-500 dark:text-gray-500;
-}
-
-.stats-text {
-  @apply font-medium;
 }
 
 /* ========== 移动端悬浮目录 ========== */
@@ -706,7 +662,7 @@ watch(() => props.content, () => {
   justify-content: center;
   gap: 8px;
   padding: 8px 24px;
-  width: 352px;
+  width: min(22rem, 100vw - 2rem);
   background: rgba(243, 244, 246, 0.85);
   backdrop-filter: blur(8px);
   border: 1px solid rgba(209, 213, 219, 0.6);
@@ -742,7 +698,7 @@ watch(() => props.content, () => {
   left: 50%;
   transform: translateX(-50%);
   top: calc(100% + 8px);
-  width: 300px;
+  width: 100%;
   max-height: 50vh;
   overflow-y: auto;
   background: #fff;

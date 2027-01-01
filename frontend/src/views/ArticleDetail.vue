@@ -1,6 +1,28 @@
 <template>
   <div class="article-detail">
     <div v-loading="loading" class="article-container">
+      <!-- 桌面互动按钮独占一列，避免窄屏遮住正文 -->
+      <div v-if="article && !isMobile" class="fixed-actions">
+        <button type="button" class="action-item" aria-label="点赞" :aria-pressed="!!article.isLiked" @click="likeArticle" :class="{ 'liked': article?.isLiked }">
+          <el-icon class="action-icon">
+            <Pointer />
+          </el-icon>
+          <span class="action-text">{{ article?.likeCount || article?.likes || 0 }}</span>
+        </button>
+        <button type="button" class="action-item" :aria-pressed="!!article.isCollected" @click="collectArticle" :class="{ 'collected': article?.isCollected }">
+          <el-icon class="action-icon">
+            <Collection />
+          </el-icon>
+          <span class="action-text">{{ article?.isCollected ? '已收藏' : '收藏' }}</span>
+        </button>
+        <button type="button" class="action-item" @click="shareArticle">
+          <el-icon class="action-icon">
+            <Share />
+          </el-icon>
+          <span class="action-text">分享</span>
+        </button>
+      </div>
+
       <!-- 文章内容 -->
       <main class="article-main">
         <article v-if="article" class="article-content">
@@ -62,7 +84,7 @@
           </div>
 
           <!-- Mobile: Tags, actions, and related articles at article bottom -->
-          <div v-if="isMobile && article" class="mobile-article-footer md:hidden">
+          <div v-if="isMobile && article" class="mobile-article-footer">
             <!-- Tags -->
             <div v-if="article.tags && article.tags.length > 0" class="mobile-tags">
               <span class="mobile-section-label">标签</span>
@@ -81,18 +103,18 @@
 
             <!-- Action buttons -->
             <div class="mobile-actions">
-              <div class="mobile-action-btn" @click="likeArticle" :class="{ 'liked': article?.isLiked }">
-                <el-icon :size="20" :class="{ 'text-red-500': article?.isLiked }"><Pointer /></el-icon>
+              <button type="button" class="mobile-action-btn" aria-label="点赞" :aria-pressed="!!article.isLiked" @click="likeArticle" :class="{ 'liked': article?.isLiked }">
+                <el-icon :size="20"><Pointer /></el-icon>
                 <span>{{ article?.likeCount || article?.likes || 0 }}</span>
-              </div>
-              <div class="mobile-action-btn" @click="collectArticle" :class="{ 'collected': article?.isCollected }">
-                <el-icon :size="20" :class="{ 'text-green-500': article?.isCollected }"><Collection /></el-icon>
+              </button>
+              <button type="button" class="mobile-action-btn" :aria-pressed="!!article.isCollected" @click="collectArticle" :class="{ 'collected': article?.isCollected }">
+                <el-icon :size="20"><Collection /></el-icon>
                 <span>{{ article?.isCollected ? '已收藏' : '收藏' }}</span>
-              </div>
-              <div class="mobile-action-btn" @click="shareArticle">
+              </button>
+              <button type="button" class="mobile-action-btn" @click="shareArticle">
                 <el-icon :size="20"><Share /></el-icon>
                 <span>分享</span>
-              </div>
+              </button>
             </div>
 
             <!-- Related articles -->
@@ -184,28 +206,6 @@
         @comment-added="handleCommentAdded"
       />
     </div>
-
-    <!-- 固定互动按钮（左侧固定） -->
-    <div v-if="article && !isMobile" class="fixed-actions">
-      <div class="action-item" @click="likeArticle" :class="{ 'liked': article?.isLiked }">
-        <el-icon class="action-icon" :class="{ 'text-red-500': article?.isLiked }">
-          <Pointer />
-        </el-icon>
-        <span class="action-text">{{ article?.likeCount || article?.likes || 0 }}</span>
-      </div>
-      <div class="action-item" @click="collectArticle" :class="{ 'collected': article?.isCollected }">
-        <el-icon class="action-icon" :class="{ 'text-green-500': article?.isCollected }">
-          <Collection />
-        </el-icon>
-        <span class="action-text">{{ article?.isCollected ? '已收藏' : '收藏' }}</span>
-      </div>
-      <div class="action-item" @click="shareArticle">
-        <el-icon class="action-icon">
-          <Share />
-        </el-icon>
-        <span class="action-text">分享</span>
-      </div>
-    </div>
   </div>
 </template>
 
@@ -213,7 +213,7 @@
 import { ref, computed, onMounted, onUnmounted, watch, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Pointer, Share, Collection, ArrowDown } from '@element-plus/icons-vue'
+import { Pointer, Share, Collection, ArrowDown, Star } from '@element-plus/icons-vue'
 import { getArticleDetail, getArticleBySlug, getRelatedArticles, likeArticle as likeArticleApi, collectArticle as favoriteArticleApi, incrementViewCount } from '@/api/article'
 import { getApiBaseURL } from '@/utils/apiConfig'
 import { commentIdFromHash } from '@/utils/commentLink'
@@ -292,7 +292,7 @@ const articleId = computed(() => {
 
 // 响应式检测
 const checkMobile = () => {
-  isMobile.value = window.innerWidth < 768
+  isMobile.value = window.innerWidth < 1024
 }
 
 const formatDate = (date) => {
@@ -725,35 +725,41 @@ onUnmounted(() => {
 
 <style scoped>
 .article-detail {
-  @apply min-h-screen;
-  background-color: rgb(255, 255, 255);
+  @apply min-h-screen max-w-7xl mx-auto antialiased;
+}
+
+.dark .article-detail :deep(.el-tag) {
+  @apply bg-blue-400/10 border-blue-400/25 text-blue-300;
+}
+
+.dark .article-detail :deep(.el-tag--info) {
+  @apply bg-gray-400/10 border-gray-400/25 text-gray-300;
 }
 
 .article-container {
-  @apply max-w-7xl mx-auto px-4 py-8;
-  display: grid;
-  grid-template-columns: 1fr 280px;
-  gap: 2rem;
+  @apply grid gap-6 items-start;
+  grid-template-columns: 4rem minmax(0, 1fr) 16rem;
 }
 
 .article-main {
-  @apply min-w-0;
+  @apply min-w-0 col-start-2;
 }
 
 .article-content {
-  @apply bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden;
+  @apply bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden;
 }
 
 .article-header {
-  @apply p-6 border-b border-gray-200 dark:border-gray-700;
+  @apply px-10 pt-9 pb-6 border-b border-gray-200 dark:border-gray-700;
 }
 
 .article-title {
-  @apply text-4xl md:text-5xl font-bold text-gray-900 dark:text-gray-100 mb-6 leading-tight text-center;
+  @apply text-3xl 2xl:text-[2rem] font-bold text-gray-900 dark:text-gray-100 mb-4 leading-snug text-balance;
+  overflow-wrap: anywhere;
 }
 
 .article-summary {
-  @apply p-6 bg-blue-50 dark:bg-blue-900/20 border-b border-gray-200 dark:border-gray-700;
+  @apply px-10 py-6 bg-blue-50 dark:bg-blue-900/20 border-b border-gray-200 dark:border-gray-700;
 }
 
 .summary-content {
@@ -761,11 +767,11 @@ onUnmounted(() => {
 }
 
 .ai-summary {
-  @apply p-6 bg-gray-50 dark:bg-gray-700/50 border-b border-gray-200 dark:border-gray-700;
+  @apply px-10 py-6 bg-gray-50 dark:bg-gray-700/50 border-b border-gray-200 dark:border-gray-700;
 }
 
 .ai-summary-header {
-  @apply flex justify-between items-start mb-4;
+  @apply flex flex-wrap gap-2 justify-between items-center mb-4;
 }
 
 .ai-summary-title {
@@ -777,7 +783,7 @@ onUnmounted(() => {
 }
 
 .ai-summary-powered {
-  @apply text-xs text-gray-400 dark:text-gray-500;
+  @apply text-xs text-gray-600 dark:text-gray-300;
 }
 
 .ai-summary-content {
@@ -801,11 +807,12 @@ onUnmounted(() => {
 }
 
 .article-body {
-  @apply p-6;
+  @apply px-10 pt-7 pb-10;
+  overflow-wrap: anywhere;
 }
 
 .moment-images-section {
-  @apply px-6 pb-6;
+  @apply px-10 pb-6;
 }
 
 .content-section {
@@ -822,7 +829,7 @@ onUnmounted(() => {
 }
 
 .sidebar-section-title {
-  @apply text-lg font-semibold text-gray-900 dark:text-gray-100 m-0;
+  @apply text-base font-semibold text-gray-900 dark:text-gray-100 m-0;
 }
 
 .problem-list {
@@ -852,23 +859,20 @@ onUnmounted(() => {
 }
 
 .article-sidebar {
-  @apply space-y-6;
-  position: sticky;
-  top: 2rem;
-  max-height: calc(100vh - 4rem);
-  overflow-y: auto;
+  @apply sticky top-20 space-y-4 overflow-y-auto;
+  max-height: calc(100vh - 6rem);
 }
 
 .sidebar-section {
-  @apply bg-white dark:bg-gray-800 rounded-lg shadow-sm border-none ;
+  @apply bg-white dark:bg-gray-800 rounded-xl;
 }
 
 .section-header {
-  @apply p-4 border-b border-gray-200 dark:border-gray-700;
+  @apply px-5 pt-4;
 }
 
 .related-articles {
-  @apply p-4 space-y-4;
+  @apply p-2;
 }
 
 .related-item {
@@ -876,7 +880,7 @@ onUnmounted(() => {
 }
 
 .related-title {
-  @apply text-sm font-medium text-gray-900 dark:text-gray-100 mb-1 line-clamp-2;
+  @apply text-sm leading-relaxed text-gray-700 dark:text-gray-300 mb-1 line-clamp-2;
 }
 
 .related-meta {
@@ -884,7 +888,7 @@ onUnmounted(() => {
 }
 
 .tag-cloud {
-  @apply p-4 flex flex-wrap gap-2;
+  @apply px-5 py-4 flex flex-wrap gap-2;
 }
 
 .tag-item {
@@ -892,120 +896,73 @@ onUnmounted(() => {
 }
 
 .comments-section {
-  @apply max-w-7xl mx-auto px-4 pb-8;
+  @apply mt-6;
 }
 
-/* 固定互动按钮 */
+.dark .comments-section {
+  --el-text-color-placeholder: theme(colors.gray.400);
+}
+
+/* 桌面互动栏随文章滚动，停在导航下方 */
 .fixed-actions {
-  position: fixed;
-  left: 0.3rem;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 100;
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  background: white;
-  border-radius: 12px;
-  padding: 0.5rem;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-  border: 0.5px solid rgba(229, 231, 235, 1);
+  @apply sticky top-20 flex flex-col gap-1 bg-white dark:bg-gray-800 rounded-xl p-1;
 }
 
-.dark .fixed-actions {
-  background: rgb(31, 41, 55);
-  border-color: rgba(55, 65, 81, 1);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+.action-item,
+.mobile-action-btn {
+  @apply flex flex-col items-center justify-center gap-1 rounded-lg py-3 text-gray-600 dark:text-gray-400 transition-colors;
 }
 
-.fixed-actions .action-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  padding: 0.75rem;
-  border-radius: 8px;
-  transition: all 0.2s;
-  min-width: 60px;
-  color: rgb(107, 114, 128);
+.action-item:hover,
+.mobile-action-btn:hover {
+  @apply bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-300;
 }
 
-.fixed-actions .action-item:hover {
-  background-color: rgb(243, 244, 246);
-  color: rgb(37, 99, 235);
+.action-item.liked,
+.mobile-action-btn.liked {
+  @apply text-red-600 dark:text-red-300;
 }
 
-.dark .fixed-actions .action-item:hover {
-  background-color: rgb(55, 65, 81);
-  color: rgb(96, 165, 250);
+.action-item.collected,
+.mobile-action-btn.collected {
+  @apply text-green-700 dark:text-green-300;
 }
 
-.fixed-actions .action-item.liked {
-  color: rgb(234, 179, 8);
+.action-icon {
+  @apply text-xl;
 }
 
-.fixed-actions .action-item.liked:hover {
-  color: rgb(202, 138, 4);
+.action-text {
+  @apply text-xs font-medium;
 }
 
-.fixed-actions .action-item.collected {
-  color: rgb(34, 197, 94);
-}
-
-.fixed-actions .action-item.collected:hover {
-  color: rgb(22, 163, 74);
-}
-
-.fixed-actions .action-icon {
-  font-size: 1.5rem;
-  margin-bottom: 0.25rem;
-}
-
-.fixed-actions .action-text {
-  font-size: 0.75rem;
-  font-weight: 500;
-  text-align: center;
-  white-space: nowrap;
-}
-
-/* 移动端适配 */
-@media (max-width: 1024px) {
+@media (max-width: 1023px) {
   .article-container {
-    grid-template-columns: 1fr;
-    gap: 1.5rem;
+    display: block;
   }
-  
+
   .article-sidebar {
-    @apply order-first;
-    position: static;
-    max-height: none;
-    overflow-y: visible;
-  }
-}
-
-@media (max-width: 768px) {
-  .article-container {
-    @apply px-2 py-4;
-    gap: 1rem;
-  }
-  
-  .article-header,
-  .article-summary,
-  .article-body {
-    @apply p-4;
-  }
-  
-  .article-title {
-    @apply text-2xl;
-  }
-  
-  .fixed-actions {
     display: none;
   }
 }
 
-/* Mobile article footer */
+@media (max-width: 767px) {
+  .article-header,
+  .article-summary,
+  .ai-summary,
+  .article-body {
+    @apply p-5;
+  }
+
+  .article-title {
+    @apply text-2xl leading-snug;
+  }
+
+  .moment-images-section {
+    @apply px-5;
+  }
+}
+
 .mobile-article-footer {
   padding: 16px 16px 8px;
   margin-top: 16px;
@@ -1015,7 +972,7 @@ onUnmounted(() => {
   display: block;
   font-size: 13px;
   font-weight: 600;
-  color: #9ca3af;
+  @apply text-gray-600 dark:text-gray-400;
   margin-bottom: 10px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -1026,65 +983,19 @@ onUnmounted(() => {
 }
 
 .mobile-actions {
-  display: flex;
-  justify-content: center;
-  gap: 16px;
-  padding: 20px 0;
-  margin-bottom: 24px;
+  @apply grid grid-cols-3 gap-3 mb-6 text-sm;
 }
 
 .mobile-action-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 12px 24px;
-  border-radius: 12px;
-  background: #f3f4f6;
-  cursor: pointer;
-  font-size: 14px;
-  color: #6b7280;
-  transition: all 0.2s;
-  min-width: 70px;
-  user-select: none;
-}
-
-.dark .mobile-action-btn {
-  background: #1f2937;
-  color: #9ca3af;
-}
-
-.mobile-action-btn:active {
-  transform: scale(0.95);
-}
-
-.mobile-action-btn.liked {
-  background: #fef2f2;
-  color: #ef4444;
-}
-
-.mobile-action-btn.collected {
-  background: #f0fdf4;
-  color: #10b981;
+  @apply bg-gray-100 dark:bg-gray-700/60;
 }
 
 .mobile-related {
-  padding-top: 16px;
-  border-top: 1px solid #f3f4f6;
-}
-
-.dark .mobile-related {
-  border-top-color: #1f2937;
+  @apply pt-4 border-t border-gray-100 dark:border-gray-700;
 }
 
 .mobile-related-item {
-  padding: 12px 0;
-  border-bottom: 1px solid #f3f4f6;
-  cursor: pointer;
-}
-
-.dark .mobile-related-item {
-  border-bottom-color: #1f2937;
+  @apply py-3 border-b border-gray-100 dark:border-gray-700 cursor-pointer;
 }
 
 .mobile-related-item h4 {
@@ -1100,19 +1011,20 @@ onUnmounted(() => {
 
 .mobile-related-item p {
   font-size: 12px;
-  color: #9ca3af;
+  @apply text-gray-500 dark:text-gray-400;
   margin: 0;
 }
 
 /* 打印样式 */
 @media print {
+  .fixed-actions,
   .article-sidebar,
   .comments-section {
     @apply hidden;
   }
   
   .article-container {
-    grid-template-columns: 1fr;
+    display: block;
     max-width: none;
     padding: 0;
   }

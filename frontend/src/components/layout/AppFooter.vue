@@ -1,5 +1,5 @@
 <template>
-  <footer class="relative text-gray-600 dark:text-gray-400" style="background-color:rgb(242, 248, 255);">
+  <footer class="relative bg-[#f2f8ff] dark:bg-gray-900 text-gray-600 dark:text-gray-400">
     <div class="container mx-auto px-4 sm:px-6 lg:px-8 py-6">
       <!-- 主要内容区域 -->
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3 md:gap-6 mb-6">
@@ -34,7 +34,7 @@
       </div>
 
       <!-- 底部信息 -->
-      <div class="pt-4 border-t border-gray-200 dark:border-gray-700">
+      <div class="pt-4 pr-20 border-t border-gray-200 dark:border-gray-700">
         <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
           <!-- Left: ICP and copyright - left aligned on mobile -->
           <div class="flex flex-col gap-1">

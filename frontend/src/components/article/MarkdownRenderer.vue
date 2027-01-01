@@ -1,7 +1,7 @@
 <template>
   <div class="markdown-content" ref="markdownContainerRef">
     <div 
-      class="prose prose-lg dark:prose-invert max-w-none" 
+      class="prose md:prose-lg dark:prose-invert max-w-none"
       v-html="renderedContent"
     ></div>
   </div>
@@ -14,9 +14,6 @@ import mermaid from 'mermaid'
 import { useThemeStore } from '@/stores/theme'
 
 const themeStore = useThemeStore()
-// 图表卡片背景：深色模式略带暖调的白，浅色模式纯白，清晰可读
-const mermaidWrapperBg = computed(() => '#ffffff')
-const mermaidWrapperBorder = computed(() => themeStore.isDark ? '#c8d0dc' : '#e2e8f0')
 
 const props = defineProps({
   content: {
@@ -599,19 +596,6 @@ const processHighlightedHeadings = () => {
 }
 
 
-let mermaidReady = false
-const ensureMermaid = () => {
-  if (mermaidReady) return
-  mermaid.initialize({
-    startOnLoad: false,
-    theme: 'default',
-    sequence: { useMaxWidth: true },
-    flowchart: { useMaxWidth: true },
-    gantt: { useMaxWidth: true },
-  })
-  mermaidReady = true
-}
-
 const renderMermaid = async () => {
   await nextTick()
   if (!markdownContainerRef.value) return
@@ -630,7 +614,13 @@ const renderMermaid = async () => {
 
   const elements = markdownContainerRef.value.querySelectorAll('pre.mermaid')
   if (elements.length === 0) return
-  ensureMermaid()
+  mermaid.initialize({
+    startOnLoad: false,
+    theme: themeStore.isDark ? 'dark' : 'default',
+    sequence: { useMaxWidth: true },
+    flowchart: { useMaxWidth: true },
+    gantt: { useMaxWidth: true },
+  })
   try {
     await mermaid.run({ nodes: elements })
     markdownContainerRef.value.querySelectorAll('.mermaid-wrapper svg').forEach(svg => {
@@ -669,6 +659,8 @@ onMounted(() => {
   // 也监听全局的 hashchange 事件，处理直接点击链接的情况
   window.addEventListener('hashchange', handleHashChange)
 })
+
+watch(() => themeStore.isDark, renderMermaid)
 
 // 监听内容变化，重新处理高亮标题和 mermaid 图表
 watch(() => props.content, () => {
@@ -715,10 +707,7 @@ onUnmounted(() => {
 
 /* Mermaid 图表样式 */
 :deep(.mermaid-wrapper) {
-  @apply my-6 overflow-x-auto rounded-xl;
-  width: 100%;
-  background: v-bind(mermaidWrapperBg);
-  border: 1px solid v-bind(mermaidWrapperBorder);
+  @apply w-full my-6 overflow-x-auto rounded-xl border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900;
   padding: 20px 16px;
 }
 
@@ -773,8 +762,18 @@ onUnmounted(() => {
 
 /* 引用块样式 */
 :deep(blockquote) {
-  @apply border-l-4 border-blue-500 pl-4 text-gray-600 dark:text-gray-400 my-4 bg-gray-50 dark:bg-gray-800 py-2 rounded-r;
+  @apply border-l-0 text-gray-600 dark:text-gray-300 font-normal my-6 bg-gray-50 dark:bg-gray-900/50 px-5 py-4 rounded-lg;
   font-style: normal !important; /* 覆盖 Tailwind prose 的默认斜体样式 */
+}
+
+:deep(blockquote p:first-child),
+:deep(.prose > :first-child) {
+  margin-top: 0;
+}
+
+:deep(blockquote p:last-child),
+:deep(.prose > :last-child) {
+  margin-bottom: 0;
 }
 
 /* 引用块内的文字不应该是斜体 */
@@ -800,26 +799,22 @@ onUnmounted(() => {
 
 /* 标题样式 */
 :deep(h1) {
-  @apply font-bold text-gray-900 dark:text-gray-100 mt-8 mb-4 pb-2 border-b border-gray-200 dark:border-gray-700;
-  font-size: 2.25rem; /* 36px - 最大标题 */
+  @apply text-2xl md:text-[1.75rem] font-bold text-gray-900 dark:text-gray-100 mt-8 mb-4 pb-2 border-b border-gray-200 dark:border-gray-700;
   line-height: 1.2;
 }
 
 :deep(h2) {
-  @apply font-semibold text-gray-900 dark:text-gray-100 mt-6 mb-3;
-  font-size: 1.875rem; /* 30px - 二级标题 */
+  @apply text-[1.3125rem] md:text-2xl font-semibold text-gray-900 dark:text-gray-100 mt-6 mb-3;
   line-height: 1.3;
 }
 
 :deep(h3) {
-  @apply font-semibold text-gray-900 dark:text-gray-100 mt-5 mb-2;
-  font-size: 1.65rem; /* 24px - 三级标题 */
+  @apply text-xl font-semibold text-gray-900 dark:text-gray-100 mt-5 mb-2;
   line-height: 1.4;
 }
 
 :deep(h4) {
-  @apply font-semibold text-gray-900 dark:text-gray-100 mt-4 mb-2;
-  font-size: 1.35rem; /* 20px - 四级标题，明显大于加粗字体(16px) */
+  @apply text-lg font-semibold text-gray-900 dark:text-gray-100 mt-4 mb-2;
   line-height: 1.5;
 }
 
@@ -882,7 +877,7 @@ onUnmounted(() => {
 
 /* 段落样式 */
 :deep(p) {
-  @apply text-gray-700 dark:text-gray-300 leading-relaxed my-4;
+  @apply text-gray-700 dark:text-gray-300 leading-[1.85] my-5;
 }
 
 /* 图片样式 */
@@ -911,13 +906,13 @@ onUnmounted(() => {
 
 /* 高亮样式 */
 :deep(mark.markdown-highlight) {
-  @apply bg-[#ffff00] text-gray-900 dark:text-gray-100 px-1 rounded;
+  @apply bg-yellow-200 text-gray-900 dark:bg-amber-400/20 dark:text-amber-200 px-1 rounded;
   font-weight: 500;
 }
 
 /* 删除线样式 */
 :deep(del) {
-  @apply line-through text-gray-500 dark:text-gray-500;
+  @apply line-through text-gray-500 dark:text-gray-400;
 }
 
 /* 目录样式 - 参考 Typora 样式，增强不同级别的区分度 */
@@ -984,22 +979,6 @@ onUnmounted(() => {
   
   :deep(.hljs) {
     @apply p-2 text-sm;
-  }
-  
-  :deep(h1) {
-    font-size: 1.875rem; /* 30px */
-  }
-  
-  :deep(h2) {
-    font-size: 1.5rem; /* 24px */
-  }
-  
-  :deep(h3) {
-    font-size: 1.25rem; /* 20px */
-  }
-  
-  :deep(h4) {
-    font-size: 1.125rem; /* 18px */
   }
 }
 </style>
