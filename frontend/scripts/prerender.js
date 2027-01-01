@@ -124,12 +124,16 @@ async function collectPages() {
 
 // ========== HTML 处理 ==========
 
-function cleanHTML(html) {
+function cleanHTML(html, builtIndex) {
+  // 只从构建入口恢复首屏主题脚本，不保留文章内容里的同名脚本。
+  const themeInit = builtIndex.toString().match(/<script id="theme-init">[\s\S]*?<\/script>/)?.[0]
+  if (!themeInit) throw new Error('构建入口缺少 theme-init 脚本')
   return html
     // 只移除非 module 脚本（GA4、Umami 等），保留 Vue 主模块脚本用于 hydration
     // 正则：匹配 <script> 标签，但排除 type="module" 的（Vue 入口）
     .replace(/<script\b(?!\s[^>]*type="module")[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
     .replace(/<script\b(?!\s[^>]*type="module")[^>]*\/>/gi, '')
+    .replace('<head>', () => '<head>' + themeInit)
     // 移除 Vite 的 modulepreload 链接
     .replace(/<link\s+rel="modulepreload"[^>]*>/gi, '')
     // 移除空的 <style> 动画定义（骨架屏 keyframes，如果存在）
@@ -174,7 +178,7 @@ async function renderPage(browser, { path, file }, builtIndex) {
     if (missingAssets.length) throw new Error(`构建资源缺失：${missingAssets[0]}`)
 
     let html = await page.content()
-    html = cleanHTML(html)
+    html = cleanHTML(html, builtIndex)
 
     const outPath = join(PRERENDER_DIR, file)
     await mkdir(dirname(outPath), { recursive: true })

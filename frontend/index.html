@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8">
-  <script>
+  <script id="theme-init">
     // Vue 挂载前沿用已保存的主题，避免刷新时闪白。
     if (localStorage.getItem('theme') === 'dark') document.documentElement.classList.add('dark')
   </script>
