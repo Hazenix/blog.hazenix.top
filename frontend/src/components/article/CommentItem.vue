@@ -63,11 +63,21 @@
           </div>
           <el-form :model="commentForm" :rules="commentRules" :ref="(el) => setFormRef(el, comment.id)">
             <div v-if="!isLoggedIn" class="anonymous-fields">
-              <el-form-item prop="username" style="margin-bottom: 8px">
+              <el-form-item prop="username">
                 <el-input v-model="commentForm.username" placeholder="昵称（必填）" maxlength="30" clearable size="small" />
               </el-form-item>
-              <el-form-item prop="email" style="margin-bottom: 8px">
-                <el-input v-model="commentForm.email" placeholder="邮箱（选填，接收回复提醒，不公开）" maxlength="100" clearable size="small" />
+              <el-form-item prop="email">
+                <el-input
+                  v-model="commentForm.email"
+                  placeholder="邮箱（选填，不会公开）"
+                  :aria-describedby="emailHintId"
+                  maxlength="100"
+                  clearable
+                  size="small"
+                />
+                <p :id="emailHintId" class="mt-1 text-xs leading-5 text-gray-600 dark:text-gray-300">
+                  填写邮箱即可收到回复提醒。
+                </p>
               </el-form-item>
             </div>
             <el-form-item prop="content">
@@ -141,7 +151,7 @@
 </template>
 
 <script setup>
-import { nextTick, ref } from 'vue'
+import { nextTick, ref, useId } from 'vue'
 import dayjs from 'dayjs'
 import { getAvatarUrl } from '@/utils/helpers'
 import { generateIdenticon } from '@/utils/identicon'
@@ -151,6 +161,8 @@ import avatarFallback from '@/assets/img/avatar.webp'
 defineOptions({
   name: 'CommentItem'
 })
+
+const emailHintId = useId()
 
 const props = defineProps({
   comment: {
