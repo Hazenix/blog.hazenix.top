@@ -216,6 +216,7 @@ import { ElMessage } from 'element-plus'
 import { Pointer, Share, Collection, ArrowDown } from '@element-plus/icons-vue'
 import { getArticleDetail, getArticleBySlug, getRelatedArticles, likeArticle as likeArticleApi, collectArticle as favoriteArticleApi, incrementViewCount } from '@/api/article'
 import { getApiBaseURL } from '@/utils/apiConfig'
+import { commentIdFromHash } from '@/utils/commentLink'
 import ArticleMetadata from '@/components/article/ArticleMetadata.vue'
 import MomentImageGrid from '@/components/moments/MomentImageGrid.vue'
 import dayjs from 'dayjs'
@@ -418,7 +419,7 @@ const loadArticle = async () => {
       // 标记正在更新URL，避免触发watch重新加载
       if (article.value.slug && !isSlug.value && routeParam.value !== article.value.slug) {
         isUpdatingUrl.value = true
-        router.replace({ name: 'ArticleDetail', params: { id: article.value.slug } }).then(() => {
+        router.replace({ name: 'ArticleDetail', params: { id: article.value.slug }, hash: route.hash }).then(() => {
           // URL更新完成后，重置标志
           setTimeout(() => {
             isUpdatingUrl.value = false
@@ -706,7 +707,7 @@ watch(() => route.params.id, (newId, oldId) => {
     article.value = null
     relatedArticles.value = []
     // 标记需要滚动到顶部
-    shouldScrollToTop.value = true
+    shouldScrollToTop.value = !commentIdFromHash(route.hash)
     loadArticle()
   }
 })

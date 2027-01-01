@@ -16,6 +16,9 @@ import java.time.LocalDateTime;
 public class CommentShortVO {
     @ApiModelProperty(value = "主键ID", example = "1")
     private Long id;
+
+    @ApiModelProperty(value = "所属文章ID", example = "1")
+    private Long articleId;
     
     @ApiModelProperty(value = "评论者", example = "username")
     private String username;

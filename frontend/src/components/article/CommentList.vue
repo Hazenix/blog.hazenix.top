@@ -106,12 +106,12 @@
     </div>
 
     <!-- 评论列表 -->
-    <div class="comments-container">
+    <div ref="commentsContainer" class="comments-container">
       <div v-if="loading" class="loading-container">
         <el-skeleton :rows="3" animated />
       </div>
       
-      <div v-else-if="comments.length === 0" class="empty-comments">
+      <div v-else-if="!comments?.length" class="empty-comments">
         <el-empty description="暂无评论，快来抢沙发吧！">
           <el-button
             type="primary"
@@ -163,9 +163,11 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, watch, nextTick, useId } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ChatDotRound, Edit } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
+import { commentIdFromHash } from '@/utils/commentLink'
 import { getComments, createComment, likeComment as likeCommentApi } from '@/api/comment'
 import dayjs from 'dayjs'
 import { getAvatarUrl } from '@/utils/helpers'
@@ -173,6 +175,8 @@ import avatarFallback from '@/assets/img/avatar.webp'
 import CommentItem from './CommentItem.vue'
 
 const emailHintId = useId()
+const route = useRoute()
+const commentsContainer = ref(null)
 
 const props = defineProps({
   articleId: {
@@ -191,7 +195,8 @@ const userInfo = computed(() => userStore.userInfo)
 // 响应式数据
 const loading = ref(false)
 const submitting = ref(false)
-const comments = ref([])
+const comments = ref(null)
+const currentArticleId = computed(() => String(props.articleId))
 const totalComments = ref(0)
 const currentPage = ref(1)
 const pageSize = ref(10)
@@ -302,11 +307,11 @@ const insertEmoji = (emoji) => {
 
 // 加载评论列表
 const loadComments = async () => {
+  const articleId = currentArticleId.value
   loading.value = true
   try {
-    const response = await getComments({
-      articleId: props.articleId
-    })
+    const response = await getComments({ articleId })
+    if (articleId !== currentArticleId.value) return
     
     // 处理响应数据，可能是数组或对象
     let commentList = []
@@ -338,12 +343,35 @@ const loadComments = async () => {
       totalComments.value = countAllComments(commentList)
     }
   } catch (error) {
-    // console.error('加载评论失败:', error)
-    ElMessage.error('加载评论失败')
+    if (articleId === currentArticleId.value) ElMessage.error('加载评论失败')
   } finally {
-    loading.value = false
+    if (articleId === currentArticleId.value) loading.value = false
   }
 }
+
+// 成功加载后再定位。提交回复刷新列表时，同一条评论不重复抢焦点。
+watch(() => comments.value && commentIdFromHash(route.hash), (id, _, onCleanup) => {
+  if (!id) return
+  const target = commentsContainer.value?.querySelector(`[data-comment-id="${id}"]`)
+  if (!target) {
+    ElMessage.info('这条评论已删除或不可见')
+    return
+  }
+
+  target.focus({ preventScroll: true })
+  // 正文、图片可能晚于评论加载。用户开始操作后就不再调整滚动位置。
+  const observer = new ResizeObserver(() => {
+    target.scrollIntoView({ block: 'center', behavior: 'instant' })
+  })
+  observer.observe(document.body)
+  const events = ['wheel', 'touchstart', 'pointerdown', 'keydown']
+  const stop = () => {
+    observer.disconnect()
+    events.forEach(event => window.removeEventListener(event, stop))
+  }
+  events.forEach(event => window.addEventListener(event, stop, { passive: true }))
+  onCleanup(stop)
+}, { flush: 'post' })
 
 // 提交评论
 const submitComment = async () => {
@@ -503,10 +531,10 @@ watch(isLoggedIn, (newVal) => {
 })
 
 // 监听文章ID变化，重新加载评论
-watch(() => props.articleId, (newId, oldId) => {
+watch(currentArticleId, (newId, oldId) => {
   if (newId && newId !== oldId) {
     // 重置评论相关状态
-    comments.value = []
+    comments.value = null
     totalComments.value = 0
     currentPage.value = 1
     showCommentForm.value = false

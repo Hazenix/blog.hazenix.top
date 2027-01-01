@@ -106,7 +106,19 @@
                 <span class="font-medium text-gray-900 dark:text-gray-100">{{ comment.username }}</span>
                 <span class="text-sm text-gray-500 dark:text-gray-400">{{ formatDate(comment.createTime) }}</span>
               </div>
-              <p class="text-sm text-gray-600 dark:text-gray-300 line-clamp-2">{{ comment.content }}</p>
+              <div class="flex items-end justify-between gap-3">
+                <p class="min-w-0 break-words text-sm text-gray-600 dark:text-gray-300 line-clamp-2">{{ comment.content }}</p>
+                <router-link
+                  v-if="comment.articleId && comment.id"
+                  :to="commentLocation(comment)"
+                  target="_blank"
+                  rel="noopener"
+                  :aria-label="`查看 ${comment.username} 的评论（新标签页打开）`"
+                  class="inline-flex shrink-0 items-center gap-1 text-sm text-blue-600 hover:underline dark:text-blue-400"
+                >
+                  查看评论 <el-icon><TopRight /></el-icon>
+                </router-link>
+              </div>
             </div>
           </div>
         </div>
@@ -159,8 +171,9 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Document, Collection, PriceTag, ChatDotRound, Link } from '@element-plus/icons-vue'
+import { Document, Collection, PriceTag, ChatDotRound, Link, TopRight } from '@element-plus/icons-vue'
 import { adminApi } from '@/api/admin'
+import { commentLocation } from '@/utils/commentLink'
 
 // 统计数据
 const stats = ref({

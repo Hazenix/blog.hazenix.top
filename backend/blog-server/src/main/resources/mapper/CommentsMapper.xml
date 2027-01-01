@@ -34,7 +34,20 @@
         </where>
     </select>
     <select id="getRecentComments" resultType="top.hazenix.vo.CommentShortVO">
-        select id,username,content,create_time from comments order by create_time desc limit #{i}
+        <!-- 前台只渲染从可见顶层评论能逐级找到的回复。 -->
+        WITH RECURSIVE visible(id, article_id) AS (
+            SELECT c.id, c.article_id
+            FROM comments c JOIN article a ON a.id = c.article_id
+            WHERE c.status = 0 AND c.parent_id IS NULL AND a.status = 0
+            UNION ALL
+            SELECT c.id, c.article_id
+            FROM comments c JOIN visible p ON c.parent_id = p.id AND c.article_id = p.article_id
+            WHERE c.status = 0
+        )
+        SELECT c.id, c.article_id, c.username, c.content, c.create_time
+        FROM comments c JOIN visible v ON v.id = c.id
+        ORDER BY c.create_time DESC, c.id DESC
+        LIMIT #{i}
     </select>
     <select id="pageQuery" resultType="top.hazenix.entity.Comments">
         select * from comments

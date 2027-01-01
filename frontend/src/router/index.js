@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { getToken } from '@/utils/auth'
+import { commentIdFromHash } from '@/utils/commentLink'
 import { ElMessage } from 'element-plus'
 
 const routes = [
@@ -215,6 +216,8 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
   scrollBehavior(to, from, savedPosition) {
+    // 评论树异步加载，由 CommentList 定位，避免路由切换时滚回页首。
+    if (commentIdFromHash(to.hash)) return false
     if (savedPosition) {
       return savedPosition
     } else {

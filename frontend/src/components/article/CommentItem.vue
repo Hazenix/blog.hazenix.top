@@ -3,6 +3,8 @@
     <div
       class="comment-item"
       :data-comment-id="comment.id"
+      :class="{ 'is-target': $route.hash === `#comment-${comment.id}` }"
+      tabindex="-1"
     >
       <!-- 头像 -->
       <div class="comment-avatar">
@@ -390,6 +392,10 @@ const setInputRef = (el, commentId) => {
 
 .comment-item {
   @apply flex gap-3 py-4;
+}
+
+.comment-item.is-target {
+  @apply rounded-lg bg-blue-50 px-3 outline-none ring-2 ring-blue-400 dark:bg-blue-950;
 }
 
 .comment-item-wrapper:not(.is-reply) .comment-item {
