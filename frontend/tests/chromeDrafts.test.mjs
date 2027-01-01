@@ -56,6 +56,53 @@ test('公众号无服务器会话时，支持公众号的本机助手可分发�
   assert.match(accountLabel('weixin', server.weixin, old), /更新/)
 })
 
+test('X 只使用明确支持 X 的本机助手，无论服务器是否返回已验证会话', async () => {
+  const server = { x: { connected: true, verified: true } }
+  for (const status of [legacy, { state: 'offline' }, { state: 'unsupported' }]) {
+    assert.equal(accountsWithChrome(server, status).x, undefined)
+  }
+  assert.match(accountLabel('x', undefined, legacy), /更新本机助手/)
+  assert.match(accountLabel('x', undefined, { state: 'unsupported' }), /Mac 版 Chrome/)
+  const helper = await helperStatus(async () => Response.json({
+    helper: 'hazenix-chrome-v1', ready: true, platforms: ['x']
+  }))
+  const { x } = accountsWithChrome(server, helper)
+  assert.deepEqual(x, { connected: true, chrome: true, verified: false })
+  assert.match(accountLabel('x', x, helper), /本机 Chrome · 同步时验证/)
+})
+
+test('X 使用富文本，原稿号错误、回执错号或超长时不报告成功', async () => {
+  const draft = { ...sample, platform: 'x' }
+  const input = editorInput(draft)
+  assert.ok(input.body.includes('<a href="https://example.org/home">本站</a>（https://example.org/home）'))
+  assert.doesNotMatch(input.body, /\[spacer\]/i)
+  assert.equal(input.remoteId, sample.remoteId)
+  const reply = remoteId => async () => Response.json({ taskId: draft.taskId, state: 'draft', remoteId })
+  assert.equal((await writeDraft(draft, reply(sample.remoteId))).state, 'draft')
+  for (const fetcher of [reply('42'), reply(null), async () => { throw new Error('Timeout') }]) {
+    assert.deepEqual(await writeDraft(draft, fetcher), { state: 'pending', taskId: draft.taskId, remoteId: sample.remoteId })
+  }
+  const invalid = sample.remoteId + '0'
+  assert.throws(() => editorInput({ ...draft, remoteId: invalid }))
+  assert.equal((await writeDraft({ ...draft, remoteId: null }, reply(invalid))).state, 'pending')
+})
+
+test('X 图片按顺序保留绝对地址，嵌入图片留占位，正文和代码示例保持分段', () => {
+  const markdown = ['第一段  \n换行', '![图](/one%20image.jpg?size=1&n=2)',
+    '<img src="/placeholder" data-src="./two.jpg" alt="二">', '![<注>](data:image/png;base64,AAAA)',
+    '<img src="data:image/png;base64,BBBB">', 'https://example.org/end%20x', '`![](/demo)`'].join('\n\n')
+  const { body } = editorInput({ ...sample, platform: 'x', markdown })
+  assert.deepEqual(body.trim().split('</p>\n'), [
+    '<p>第一段<br>\n换行',
+    '<p>[图片：图]（https://example.org/one%20image.jpg?size=1&amp;n=2）',
+    '<p>[图片：二]（https://example.org/article/two.jpg）',
+    '<p>[图片：&lt;注&gt;，需手动补图]',
+    '<p>[图片，需手动补图]',
+    '<p><a href="https://example.org/end%20x">https://example.org/end%20x</a>',
+    '<p><code>![](/demo)</code></p>',
+  ])
+})
+
 test('公众号使用富文本，站外链接保留可见地址，清理留白和目录', () => {
   const draft = editorInput({ ...sample, platform: 'weixin', markdown: '[toc]\n\n[示例](/home)[spacer] **正文** [微信](https://mp.weixin.qq.com/s/demo)\n\n<script>1</script>' })
   assert.match(draft.body, /示例（https:\/\/example.org\/home）/)

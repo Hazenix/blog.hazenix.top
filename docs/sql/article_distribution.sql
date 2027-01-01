@@ -21,9 +21,13 @@ CREATE TABLE IF NOT EXISTS article_distribution (
     message TEXT,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (article_id, platform),
-    CONSTRAINT article_distribution_platform CHECK (platform IN ('csdn', 'zhihu', 'juejin', 'aliyun', 'weixin'))
+    PRIMARY KEY (article_id, platform)
 );
+
+-- 存量库重跑时 CREATE TABLE IF NOT EXISTS 不会更新旧约束，在同一条语句内替换。
+ALTER TABLE article_distribution
+    DROP CONSTRAINT IF EXISTS article_distribution_platform,
+    ADD CONSTRAINT article_distribution_platform CHECK (platform IN ('csdn', 'zhihu', 'juejin', 'aliyun', 'weixin', 'x'));
 
 CREATE INDEX IF NOT EXISTS idx_article_distribution_queue
     ON article_distribution (updated_at) WHERE state = 'queued';

@@ -1,6 +1,6 @@
 import Foundation
 
-enum Platform: String, Codable, CaseIterable { case zhihu, aliyun, weixin }
+enum Platform: String, Codable, CaseIterable { case zhihu, aliyun, weixin, x }
 
 struct HelperStatus: Encodable {
     let ready: Bool
@@ -39,10 +39,16 @@ struct Draft: Codable {
         id.range(of: #"^[1-9][0-9]{0,29}\z"#, options: .regularExpression) != nil
     }
 
+    private static let xArticles = "https://x.com/compose/articles"
+
+    private func acceptsId(_ id: String) -> Bool {
+        Self.validId(id) && (platform != .x || id.count <= 19)
+    }
+
     var valid: Bool {
-        let limit = switch platform { case .zhihu: 100; case .aliyun: 255; case .weixin: 64 }
+        let limit = switch platform { case .zhihu, .x: 100; case .aliyun: 255; case .weixin: 64 }
         return !title.isEmpty && !body.isEmpty && !title.contains(where: { $0.isNewline }) &&
-            title.utf16.count <= limit && (remoteId.map(Self.validId) ?? true)
+            title.utf16.count <= limit && (remoteId.map(acceptsId) ?? true)
     }
 
     var editor: URL {
@@ -53,6 +59,8 @@ struct Draft: Codable {
             return URL(string: "https://developer.aliyun.com/article/new" + (remoteId.map { "?edit=\($0)" } ?? ""))!
         case .weixin:
             return URL(string: "https://mp.weixin.qq.com/")!
+        case .x:
+            return URL(string: Self.xArticles + (remoteId.map { "/edit/\($0)" } ?? ""))!
         }
     }
 
@@ -74,16 +82,32 @@ struct Draft: Codable {
     }
 
     func id(_ url: URL) -> String? {
-        if platform == .weixin { return WeixinEditor(url)?.id }
         let value = editorAddress(url)
-        let prefix = platform == .zhihu ? "https://zhuanlan.zhihu.com/p/" : "https://developer.aliyun.com/article/new?edit="
+        let prefix: String
+        switch platform {
+        case .zhihu: prefix = "https://zhuanlan.zhihu.com/p/"
+        case .aliyun: prefix = "https://developer.aliyun.com/article/new?edit="
+        case .x: prefix = Self.xArticles + "/edit/"
+        case .weixin: return WeixinEditor(url)?.id
+        }
         let suffix = platform == .zhihu ? "/edit" : ""
         guard value.hasPrefix(prefix), value.hasSuffix(suffix) else { return nil }
         let id = String(value.dropFirst(prefix.count).dropLast(suffix.count))
-        return Self.validId(id) ? id : nil
+        return acceptsId(id) ? id : nil
+    }
+
+    // X 列表只能点一次新建。输入时必须已经进入带稿号的编辑页。
+    func canCreateX(at url: URL, role: String, label: @autoclosure () -> String) -> Bool {
+        guard platform == .x, remoteId == nil, url.absoluteString == Self.xArticles else { return false }
+        return (role == "AXButton" && ["create", "Create", "撰写", "Write"].contains(label())) ||
+            (role == "AXLink" && ["撰写", "Write"].contains(label()))
     }
 
     func accepts(_ url: URL) -> Bool {
+        if platform == .x {
+            guard let current = id(url) else { return false }
+            return remoteId == nil || remoteId == current
+        }
         if platform == .weixin {
             guard let page = WeixinEditor(url) else { return false }
             return remoteId == nil || page.id == remoteId
@@ -92,7 +116,7 @@ struct Draft: Codable {
     }
 
     // 输入来自禁用原始 HTML 的 MarkdownIt。
-    private func renderedText(_ html: String) -> String {
+    func renderedText(_ html: String) -> String {
         html.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
@@ -208,12 +232,20 @@ struct Draft: Codable {
     func acceptsFieldPair(titles: [String], bodies: [String]) -> Bool {
         guard titles.count == 1, bodies.count == 1 else { return false }
         let hint = titles[0]
+        if platform == .x {
+            return (hint.isEmpty || hint == title || Self.xTitles.contains(hint)) &&
+                (bodies[0].isEmpty || Self.xBodyHints.contains(bodies[0]))
+        }
         return (hint.isEmpty || hint == title || matchesTitle(role: "AXTextArea", label: hint, value: "")) &&
             ["", "正文", "请输入正文", "从这里开始写正文"].contains(bodies[0])
     }
 
+    private static let xTitles = ["Add a title", "Article Title", "Title", "添加标题", "文章标题", "标题"]
+    static let xBodyHints = ["Start writing", "Start writing...", "Start writing…", "Article body", "Article Body",
+                             "开始撰写", "开始撰写...", "开始撰写…", "开始写作", "开始写作…", "正文", "文章正文"]
+
     func canUseBlankTitle(hasBodyHint: Bool, label: String, value: String) -> Bool {
-        platform == .zhihu && remoteId == nil && hasBodyHint && label.isEmpty && value.isEmpty
+        (platform == .zhihu || platform == .x) && remoteId == nil && hasBodyHint && label.isEmpty && value.isEmpty
     }
 
     // 已填写的标题框在辅助功能树中可能只给出实际标题，不再显示 placeholder。
@@ -221,6 +253,10 @@ struct Draft: Codable {
                       verifying: Bool = false) -> Bool {
         guard role == "AXTextArea" || role == "AXTextField" else { return false }
         let hint = label()
+        if platform == .x {
+            return Self.xTitles.contains(hint) ||
+                ((verifying || remoteId != nil) && (hint.isEmpty || hint == title) && hasTitle(value()))
+        }
         if platform == .weixin {
             return ["标题", "请在这里输入标题", "请输入标题", "请填写标题"].contains(hint) ||
                 ((verifying || remoteId != nil) && hasTitle(value()))
@@ -234,7 +270,7 @@ struct Draft: Codable {
     func matchesSave(role: String, label: @autoclosure () -> String) -> Bool {
         guard role == "AXButton" || role == "AXLink" else { return false }
         switch platform {
-        case .zhihu: return false
+        case .zhihu, .x: return false
         case .aliyun: return role == "AXButton" && label() == "存为草稿"
         case .weixin: return ["保存为草稿", "保存草稿", "存为草稿", "保存到草稿箱", "保存"].contains(label())
         }
@@ -249,6 +285,8 @@ struct Draft: Codable {
         case .aliyun:
             return ["account.aliyun.com", "passport.aliyun.com"].contains(url.host ?? "") &&
                 url.path == "/login/login.htm"
+        case .x:
+            return url.host == "x.com" && ["/i/flow/login", "/login", "/i/premium_sign_up"].contains(url.path)
         case .weixin:
             return url.host == "mp.weixin.qq.com" && ["/", "/cgi-bin/loginpage", "/cgi-bin/login"].contains(url.path)
         }
@@ -263,6 +301,7 @@ struct Draft: Codable {
 struct EditorTarget {
     private let draft: Draft
     var didPaste = false
+    private(set) var creatingX = false
     private(set) var remoteId: String?
     private(set) var interrupted = false
 
@@ -271,9 +310,17 @@ struct EditorTarget {
         remoteId = draft.remoteId
     }
 
+    // X 在按下新建后、粘贴前就会分配稿号。沿用列表所在文档，不能切到其他草稿。
+    mutating func startX(at url: URL, role: String, label: String) -> Bool {
+        guard !interrupted, !creatingX, draft.canCreateX(at: url, role: role, label: label) else { return false }
+        creatingX = true
+        return true
+    }
+
     mutating func observe(_ address: URL?, sameDocument: Bool) -> Bool {
+        if !interrupted, sameDocument, creatingX, remoteId == nil, address == draft.editor { return true }
         guard !interrupted, sameDocument, let address, draft.accepts(address),
-              (didPaste && remoteId == nil) || remoteId == draft.id(address) else {
+              ((didPaste || creatingX) && remoteId == nil) || remoteId == draft.id(address) else {
             interrupted = true
             return false
         }

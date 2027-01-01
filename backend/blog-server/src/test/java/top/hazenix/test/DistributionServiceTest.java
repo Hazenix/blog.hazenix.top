@@ -24,17 +24,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import org.mockito.ArgumentCaptor;
 
 class DistributionServiceTest {
     private final DistributionMapper mapper = mock(DistributionMapper.class);
+    private final DistributionClient client = mock(DistributionClient.class);
     private final ArticleMapper articleMapper = mock(ArticleMapper.class);
     private final ArticleTagsMapper tagsMapper = mock(ArticleTagsMapper.class);
     private final CategoryMapper categoryMapper = mock(CategoryMapper.class);
     private final ObjectMapper json = new ObjectMapper();
     private final DistributionService service = new DistributionService(
-            mapper, mock(DistributionClient.class), articleMapper, tagsMapper, categoryMapper, json);
+            mapper, client, articleMapper, tagsMapper, categoryMapper, json);
 
     @BeforeEach
     void enableDistribution() {
@@ -95,6 +97,11 @@ class DistributionServiceTest {
         var draft = service.beginChrome(8L, "zhihu");
         assertEquals("首发于 https://example.org/article/8\n\n开头结尾", draft.markdown());
         assertEquals(row.getRemoteId(), draft.remoteId());
+        when(mapper.beginChrome(eq(8L), eq("x"), org.mockito.ArgumentMatchers.anyString())).thenReturn(row);
+        var x = service.beginChrome(8L, "x");
+        assertEquals("x", x.platform());
+        assertEquals(draft.markdown(), x.markdown());
+        assertEquals(row.getRemoteId(), x.remoteId());
         when(mapper.beginChrome(eq(8L), eq("weixin"), org.mockito.ArgumentMatchers.anyString())).thenReturn(row);
         var weixin = service.beginChrome(8L, "weixin");
         assertEquals("开头结尾", weixin.markdown());
@@ -116,6 +123,47 @@ class DistributionServiceTest {
         verify(mapper).finishChrome(result.capture(), eq(task.toString()));
         assertEquals("https://developer.aliyun.com/article/new?edit=123", result.getValue().getRemoteUrl());
         assertEquals("draft", result.getValue().getState());
+    }
+
+    @Test
+    void xOnlyUsesLocalChrome() {
+        assertThrows(IllegalArgumentException.class, () -> service.queue(8L, List.of("csdn", "x")));
+        assertThrows(IllegalArgumentException.class, () -> service.startLogin("x"));
+        verifyNoInteractions(mapper, articleMapper, client);
+
+        var queued = new top.hazenix.distribution.DistributionRecord();
+        queued.setPlatform("x");
+        queued.setPayload("{\"article\":{}}");
+        when(mapper.claimNext()).thenReturn(queued);
+        service.processNext();
+        verifyNoInteractions(client);
+        assertEquals("pending", queued.getState());
+        verify(mapper).complete(queued);
+    }
+
+    @Test
+    void xChromeReceiptKeepsOnlyAValidArticleEditorLink() {
+        var task = java.util.UUID.randomUUID();
+        String id = "9223372036854775808";
+        for (String invalid : List.of("0", "01", id + "0", "12?token=x", "123/edit")) {
+            assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "x", task, "draft", invalid, null));
+        }
+        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "x", task, "draft", null, null));
+        assertThrows(IllegalArgumentException.class, () -> service.finishChrome(8L, "x", task, "published", id, null));
+        when(mapper.finishChrome(org.mockito.ArgumentMatchers.any(), eq(task.toString()))).thenReturn(1);
+        service.finishChrome(8L, "x", task, "draft", id, null);
+        service.finishChrome(8L, "x", task, "pending", id, "readback");
+        service.finishChrome(8L, "x", task, "needs_auth", null, null);
+        var results = ArgumentCaptor.forClass(top.hazenix.distribution.DistributionRecord.class);
+        verify(mapper, org.mockito.Mockito.times(3)).finishChrome(results.capture(), eq(task.toString()));
+        var draft = results.getAllValues().get(0);
+        assertEquals("https://x.com/compose/articles/edit/" + id, draft.getRemoteUrl());
+        assertEquals(id, draft.getRemoteId());
+        var pending = results.getAllValues().get(1);
+        assertEquals(draft.getRemoteUrl(), pending.getRemoteUrl());
+        assertTrue(pending.getMessage().contains("原稿"));
+        assertFalse(pending.getMessage().contains("建稿"));
+        assertTrue(results.getValue().getMessage().contains("长文章"));
     }
 
     @Test

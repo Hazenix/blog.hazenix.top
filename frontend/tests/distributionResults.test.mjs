@@ -24,3 +24,17 @@ test('知乎和阿里云不因封面单独重试，真实失败或正文图片�
   }
   assert.equal(canRetry({ platform: 'csdn', state: 'draft', coverStatus: 'failed' }), true)
 })
+
+test('X 回执仅允许合法编辑地址，单平台重试沿用原稿号', () => {
+  const row = { platform: 'x', state: 'pending', remoteUrl: 'https://x.com.example.org/compose/articles/edit/42' }
+  const remoteId = '9223372036854775809'
+  assert.equal(draftLink({ ...row, remoteId }).href, 'https://x.com/compose/articles/edit/' + remoteId)
+  for (const invalid of [undefined, remoteId + '0', '123/', 123]) {
+    assert.equal(draftLink({ ...row, remoteId: invalid }).href, 'https://x.com/compose/articles')
+  }
+  for (const state of ['pending', 'failed', 'needs_auth']) {
+    assert.equal(canRetry({ ...row, state }), true)
+    assert.equal(canRetry({ ...row, state, remoteId }), true)
+  }
+  assert.equal(canRetry({ ...row, state: 'draft', coverStatus: 'failed' }), false)
+})

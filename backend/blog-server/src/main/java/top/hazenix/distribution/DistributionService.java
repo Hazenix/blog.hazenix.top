@@ -25,7 +25,7 @@ import java.util.UUID;
 @Slf4j
 @RequiredArgsConstructor
 public class DistributionService {
-    private static final Set<String> PLATFORMS = Set.of("csdn", "zhihu", "juejin", "aliyun", "weixin");
+    private static final Set<String> SERVER_PLATFORMS = Set.of("csdn", "zhihu", "juejin", "aliyun", "weixin");
 
     private final DistributionMapper distributionMapper;
     private final DistributionClient distributionClient;
@@ -69,6 +69,7 @@ public class DistributionService {
 
     /** 以本次点击时的文章内容生成快照；每个平台的任务独立入队。 */
     public List<DistributionRecord> queue(Long articleId, List<String> selectedPlatforms) {
+        if (selectedPlatforms != null) selectedPlatforms.forEach(this::checkServerPlatform);
         var snapshots = snapshots(articleId, selectedPlatforms);
         snapshots.forEach((platform, snapshot) -> distributionMapper.queue(articleId, platform, serialize(snapshot)));
         return list(articleId);
@@ -90,7 +91,6 @@ public class DistributionService {
             throw new IllegalArgumentException("请至少选择一个平台");
         }
         Set<String> platforms = new LinkedHashSet<>(selectedPlatforms);
-        if (!PLATFORMS.containsAll(platforms)) throw new IllegalArgumentException("包含不支持的平台");
 
         Article article = articleMapper.getById(articleId);
         if (article == null) throw new IllegalArgumentException("文章不存在");
@@ -158,12 +158,16 @@ public class DistributionService {
 
     public void finishChrome(Long articleId, String platform, UUID taskId, String state, String remoteId, String reason) {
         checkChromePlatform(platform);
-        if (taskId == null || state == null || (remoteId != null && !remoteId.matches("[1-9][0-9]{0,29}"))
+        String idPattern = "x".equals(platform) ? "[1-9][0-9]{0,18}" : "[1-9][0-9]{0,29}";
+        if (taskId == null || state == null || (remoteId != null && !remoteId.matches(idPattern))
                 || ("draft".equals(state) && remoteId == null)) throw new IllegalArgumentException("无效的草稿回执");
         String message = switch (state) {
             case "draft" -> "已用本机 Chrome 保存草稿，请在平台检查排版和正文图片";
-            case "needs_auth" -> "本机 Chrome 未进入编辑器，请检查当前浏览器账号";
-            case "pending", "failed" -> chromeFailure(state, reason);
+            case "needs_auth" -> "x".equals(platform) ? "请在本机 Chrome 登录 X，并确认当前账号可撰写长文章"
+                    : "本机 Chrome 未进入编辑器，请检查当前浏览器账号";
+            case "pending" -> chromeFailure(state, reason) + ("x".equals(platform) && remoteId != null
+                    ? "。请打开 X 原稿核对" : "。请先核对平台草稿箱，避免重复建稿");
+            case "failed" -> chromeFailure(state, reason);
             default -> throw new IllegalArgumentException("不支持的草稿状态");
         };
         var result = new DistributionRecord();
@@ -176,6 +180,7 @@ public class DistributionService {
             result.setRemoteUrl(switch (platform) {
                 case "zhihu" -> "https://zhuanlan.zhihu.com/p/" + remoteId + "/edit";
                 case "aliyun" -> "https://developer.aliyun.com/article/new?edit=" + remoteId;
+                case "x" -> "https://x.com/compose/articles/edit/" + remoteId;
                 // 微信编辑地址含临时登录参数，只保存公众号入口和独立的稿件编号。
                 case "weixin" -> "https://mp.weixin.qq.com/";
                 default -> throw new IllegalArgumentException("该平台不支持本机 Chrome 分发");
@@ -188,8 +193,7 @@ public class DistributionService {
 
     // 旧助手没有原因码。只保存固定说明，不能把编辑地址或页面内容写入分发记录。
     private static String chromeFailure(String state, String reason) {
-        boolean pending = "pending".equals(state);
-        String message = switch (reason == null ? "" : reason) {
+        return switch (reason == null ? "" : reason) {
             case "foreground" -> "Chrome 已切走或不在文章管理页，请回到前台再同步";
             case "permission" -> "请在 Mac 隐私与安全设置中允许助手控制 Chrome";
             case "invalid" -> "标题或正文不符合平台要求，请检查标题长度和空白内容";
@@ -199,13 +203,12 @@ public class DistributionService {
             case "body" -> "未能确认正文完整，请检查内容是否被截断";
             case "save" -> "未能确认草稿是否保存";
             case "readback" -> "未能重新打开并核对草稿内容";
-            default -> pending ? "本机 Chrome 未确认保存结果" : "本机助手未能填写草稿，请检查 Chrome 前台窗口和编辑器";
+            default -> "pending".equals(state) ? "本机 Chrome 未确认保存结果" : "本机助手未能填写草稿，请检查 Chrome 前台窗口和编辑器";
         };
-        return pending ? message + "。请先核对平台草稿箱，避免重复建稿" : message;
     }
 
     private static void checkChromePlatform(String platform) {
-        if (!Set.of("zhihu", "aliyun", "weixin").contains(platform)) {
+        if (!Set.of("zhihu", "aliyun", "weixin", "x").contains(platform)) {
             throw new IllegalArgumentException("该平台不支持本机 Chrome 分发");
         }
     }
@@ -213,32 +216,34 @@ public class DistributionService {
     public JsonNode accounts() { return distributionClient.get("/accounts"); }
 
     public JsonNode startLogin(String platform) {
-        checkPlatform(platform);
+        checkServerPlatform(platform);
         return distributionClient.post("/accounts/" + platform + "/start", Map.of());
     }
 
     public JsonNode screenshot(String platform) {
-        checkPlatform(platform);
+        checkServerPlatform(platform);
         return distributionClient.get("/accounts/" + platform + "/screenshot");
     }
 
     public JsonNode loginInput(String platform, Map<String, Object> input) {
-        checkPlatform(platform);
+        checkServerPlatform(platform);
         return distributionClient.post("/accounts/" + platform + "/input", input);
     }
 
     public JsonNode completeLogin(String platform) {
-        checkPlatform(platform);
+        checkServerPlatform(platform);
         return distributionClient.post("/accounts/" + platform + "/complete", Map.of());
     }
 
     public JsonNode cancelLogin(String platform) {
-        checkPlatform(platform);
+        checkServerPlatform(platform);
         return distributionClient.post("/accounts/" + platform + "/cancel", Map.of());
     }
 
-    private void checkPlatform(String platform) {
-        if (!PLATFORMS.contains(platform)) throw new IllegalArgumentException("不支持的平台");
+    private void checkServerPlatform(String platform) {
+        if (platform == null || !SERVER_PLATFORMS.contains(platform)) {
+            throw new IllegalArgumentException("服务器不支持该平台分发");
+        }
     }
 
     /** 单线程轮询避免同一组平台账号出现并发写入；失败只影响当前平台。 */
@@ -251,6 +256,7 @@ public class DistributionService {
         DistributionRecord record = distributionMapper.claimNext();
         if (record == null) return;
         try {
+            checkServerPlatform(record.getPlatform());
             JsonNode payload = objectMapper.readTree(record.getPayload());
             Map<String, Object> request = new LinkedHashMap<>();
             request.put("articleId", record.getArticleId());

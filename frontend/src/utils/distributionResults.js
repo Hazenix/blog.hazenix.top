@@ -4,8 +4,11 @@ const editors = {
   aliyun: ['https://developer.aliyun.com/article/new?edit=', ''],
   csdn: ['https://editor.csdn.net/md?articleId=', ''],
   juejin: ['https://juejin.cn/editor/drafts/', ''],
+  x: ['https://x.com/compose/articles/edit/', ''],
 }
-const validId = value => typeof value === 'string' && /^[1-9]\d{0,29}$/.test(value)
+export function validDraftId(platform, id) {
+  return typeof id === 'string' && /^[1-9]\d{0,29}$/.test(id) && (platform !== 'x' || id.length <= 19)
+}
 
 export function draftLink({ platform, state, remoteId, remoteUrl }) {
   // 公众号的编辑地址含临时登录参数，只打开后台。
@@ -16,9 +19,10 @@ export function draftLink({ platform, state, remoteId, remoteUrl }) {
   if (!id && typeof remoteUrl === 'string' && remoteUrl.startsWith(prefix) && remoteUrl.endsWith(suffix)) {
     id = remoteUrl.slice(prefix.length, remoteUrl.length - suffix.length)
   }
-  if (validId(id)) {
+  if (validDraftId(platform, id)) {
     return { href: prefix + id + suffix, label: state === 'draft' ? '查看草稿' : '查看平台稿件' }
   }
+  if (platform === 'x') return { href: 'https://x.com/compose/articles', label: '打开 X 文章草稿箱' }
   if (platform === 'zhihu') {
     return { href: 'https://www.zhihu.com/creator/manage/creation/draft?type=article', label: '打开知乎文章草稿箱' }
   }
@@ -28,7 +32,7 @@ export function draftLink({ platform, state, remoteId, remoteUrl }) {
   return null
 }
 
-export const optionalCover = platform => platform === 'zhihu' || platform === 'aliyun'
+export const optionalCover = platform => platform === 'zhihu' || platform === 'aliyun' || platform === 'x'
 
 export function canRetry(record) {
   if (['failed', 'pending', 'needs_auth'].includes(record.state)) return true

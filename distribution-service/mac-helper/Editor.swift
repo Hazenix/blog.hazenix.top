@@ -136,17 +136,26 @@ private struct Fields {
             self.body = bodies[0]
             return
         }
-        if draft.platform == .zhihu {
+        if draft.platform == .zhihu || draft.platform == .x {
             var fields: [AXUIElement] = []
             var hasBodyHint = false
-            _ = document.first { node in
-                if node.role == "AXTextArea" || (node.role == "AXTextField" &&
-                    draft.matchesTitle(role: node.role, label: node.label, value: node.text, verifying: verifying)) {
+            _ = document.first({ node in
+                let role = node.role
+                if fields.count == 1 && role == "AXStaticText" {
+                    if draft.platform == .x ? Draft.xBodyHints.contains(node.staticText) : node.staticText == "请输入正文" {
+                        hasBodyHint = true
+                    }
+                }
+                // Chrome 也可能把 DraftJS 的正文暴露为 AXTextField，不能将搜索框当成正文。
+                let xBody = draft.platform == .x && role == "AXTextField" &&
+                    (node.attribute("AXDOMClassList") as? [String])?.contains("public-DraftEditor-content") == true
+                if role == "AXTextArea" || xBody || (role == "AXTextField" &&
+                    draft.matchesTitle(role: role, label: node.label, value: node.text, verifying: verifying)) {
+                    if draft.platform == .x && fields.count == 1 && Draft.xBodyHints.contains(node.label) { hasBodyHint = true }
                     fields.append(node)
                 }
-                if fields.count == 1 && node.role == "AXStaticText" && node.staticText == "请输入正文" { hasBodyHint = true }
                 return fields.count > 2
-            }
+            }, depth: draft.platform == .x ? 40 : 24)
             guard let first = fields.first,
                   draft.acceptsFieldPair(titles: [first.label], bodies: fields.dropFirst().map(\.label)),
                   draft.matchesTitle(role: first.role, label: first.label, value: first.text, verifying: verifying) ||
@@ -279,6 +288,8 @@ final class Editor {
         board.clearContents()
         let html = key == \.body && draft.platform != .aliyun
         guard board.setString(content, forType: html ? .html : .string) else { return false }
+        // DraftJS 会同时检查 text/plain 和 text/html，粘贴后仍逐段核对内容。
+        if html, draft.platform == .x, !board.setString(draft.renderedText(content), forType: .string) { return false }
         let version = board.changeCount
         // 系统提示可能短暂抢走焦点。只在同一文档、原输入框和选区均未变化时粘贴。
         guard wait(2, { focused(field) ? true : nil }) == true,
@@ -393,6 +404,30 @@ final class Editor {
         // 一旦进入目标编辑页就锁定文档，不能在等控件时换到另一个同平台标签。
         var editor: AXUIElement?
         var target = EditorTarget(draft)
+        if draft.platform == .x && draft.remoteId == nil {
+            let list: AXUIElement? = wait(20) {
+                guard let list = page(), !CFEqual(start, list), list.url == draft.editor else { return nil }
+                return list
+            }
+            guard let list else { return unavailable() }
+            var leftList = false
+            let button: AXUIElement? = wait(12, untilInterrupted: { leftList }) {
+                guard let active = page(), CFEqual(active, list), let url = active.url, url == draft.editor else {
+                    leftList = true
+                    return nil
+                }
+                return list.first({ node in
+                    draft.canCreateX(at: url, role: node.role, label: node.label) &&
+                        (node.role != "AXLink" || node.url == url) && node.attribute("AXEnabled") as? Bool == true
+                }, depth: 40)
+            }
+            guard let button else { return unavailable() }
+            guard let active = page(), CFEqual(active, list), let address = active.url,
+                  target.startX(at: address, role: button.role, label: button.label) else { return interrupted }
+            editor = list
+            // 按下时 X 即可生成空稿，任何不确定结果都不再次点击。
+            guard button.press() else { return target.pending(.editor) }
+        }
         func active() -> Bool {
             guard let editor, !target.interrupted else { return false }
             let current = page()
@@ -400,7 +435,8 @@ final class Editor {
         }
         let baseline: Fields? = wait(27, untilInterrupted: { target.interrupted }) {
             if editor == nil, let candidate = current(draft), !CFEqual(start, candidate) { editor = candidate }
-            guard let document = editor, active(), let fields = Fields(document, draft) else { return nil }
+            guard let document = editor, active(), !target.creatingX || target.remoteId != nil,
+                  let fields = Fields(document, draft) else { return nil }
             if draft.remoteId != nil && draft.isBlankTitle(fields.title.text) { return nil }
             return fields
         }
@@ -410,6 +446,10 @@ final class Editor {
             else { log.error("Editor fields unavailable") }
             // 登录重定向会替换整份文档。仅在尚未写入时按平台的登录地址判定。
             if let last = page(), !CFEqual(last, start), let url = last.url, draft.isSignIn(url) { return unavailable() }
+            if target.creatingX {
+                // 尚未确认空白编辑器，不关联可能由用户手动打开的其他草稿。
+                return Receipt(draft, "pending", reason: target.interrupted ? .foreground : .editor)
+            }
             return target.interrupted ? interrupted : unavailable()
         }
         // 新建页如果恢复了旧的本地草稿，不能覆盖这份未关联的稿件。
@@ -433,8 +473,8 @@ final class Editor {
             return target.pending(.body)
         }
 
-        // 阿里云要在正文失焦后才提交变更，直接保存可能仍写入旧值。
-        if draft.platform == .aliyun {
+        // 阿里云和 X 在正文失焦后提交变更，直接回查可能仍读到旧值。
+        if draft.platform == .aliyun || draft.platform == .x {
             let blurred: Bool? = wait(5, untilInterrupted: { target.interrupted }) {
                 guard active(), let current = Fields(document, draft, verifying: true),
                       current.verifiedBody(draft) != nil, active() else { return nil }
@@ -443,7 +483,7 @@ final class Editor {
                 return true
             }
             guard blurred == true else {
-                log.error("Could not finish editing Aliyun Markdown")
+                log.error("Could not finish editing the draft body")
                 return target.pending(.body)
             }
         }
@@ -457,7 +497,7 @@ final class Editor {
             log.error("Could not verify the foreground editor after paste")
             return target.pending(.body)
         }
-        if draft.platform != .zhihu {
+        if draft.platform != .zhihu && draft.platform != .x {
             guard active(), let save = document.first({ draft.matchesSave(role: $0.role, label: $0.label) }),
                   active(), saveDraft(save, for: draft, active: active) else {
                 log.error("Could not confirm or save the draft")

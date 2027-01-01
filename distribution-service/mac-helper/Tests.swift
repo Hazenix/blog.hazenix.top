@@ -20,7 +20,60 @@ struct Tests {
         let wxUpdate = Draft(taskId: UUID(), platform: .weixin, title: "文章", remoteId: id, body: "<p>正文</p>")
         let status = try JSONEncoder().encode(HelperStatus(ready: true))
         let advertised = try JSONSerialization.jsonObject(with: status) as! [String: Any]
-        assert(advertised["platforms"] as? [String] == ["zhihu", "aliyun", "weixin"])
+        assert(advertised["platforms"] as? [String] == ["zhihu", "aliyun", "weixin", "x"])
+        let x = Draft(taskId: UUID(), platform: .x, title: "我的标题", remoteId: nil,
+                      body: "<p>首发于<a href=\"https://example.org\">博客</a>（https://example.org）</p>\n<p>正文 &amp; 尾段</p>")
+        let xUpdate = Draft(taskId: UUID(), platform: .x, title: x.title, remoteId: id, body: x.body)
+        let list = URL(string: "https://x.com/compose/articles")!
+        let xEdit = URL(string: "https://x.com/compose/articles/edit/" + id)!
+        assert(x.valid && xUpdate.valid && x.editor == list && xUpdate.editor == xEdit)
+        assert(!x.accepts(list) && !xUpdate.accepts(list) && x.accepts(xEdit) && xUpdate.accepts(xEdit))
+        assert(x.id(xEdit) == id && xUpdate.id(xEdit) == id)
+        for value in ["0", "01", id + "0", "-1", "12/3", "9?next=other", "9#", "9/", "12%20"] {
+            let bad = URL(string: list.absoluteString + "/edit/" + value)!
+            assert(!x.accepts(bad) && x.id(bad) == nil)
+            assert(!Draft(taskId: UUID(), platform: .x, title: x.title, remoteId: value, body: x.body).valid)
+        }
+        for address in ["https://x.com/compose/post", "https://x.com/i/article/123",
+                        "https://x.com:443/compose/articles/edit/123", "https://x.com.example.org/compose/articles/edit/123",
+                        "http://x.com/compose/articles/edit/123", "https://name@x.com/compose/articles/edit/123"] {
+            let url = URL(string: address)!
+            assert(!x.accepts(url) && !x.canCreateX(at: url, role: "AXButton", label: "create"))
+        }
+        assert(x.isSignIn(URL(string: "https://x.com/i/flow/login?redirect_after_login=articles")!))
+        assert(!x.isSignIn(xEdit) && !x.isSignIn(URL(string: "https://x.com.example.org/login")!))
+        assert(!xUpdate.canCreateX(at: list, role: "AXButton", label: "create"))
+        assert(x.canCreateX(at: list, role: "AXLink", label: "撰写"))
+        for label in ["发布", "Publish", "Post", "撰写帖子", "编辑文章", "确认", "Save"] {
+            assert(!x.canCreateX(at: list, role: "AXButton", label: label))
+            assert(!x.matchesSave(role: "AXButton", label: label))
+        }
+        var xTarget = EditorTarget(x)
+        assert(xTarget.startX(at: list, role: "AXButton", label: "create"))
+        assert(!xTarget.startX(at: list, role: "AXButton", label: "create"))
+        assert(xTarget.observe(list, sameDocument: true) && xTarget.remoteId == nil)
+        assert(xTarget.observe(xEdit, sameDocument: true) && xTarget.remoteId == id)
+        assert(!xTarget.observe(URL(string: list.absoluteString + "/edit/12"), sameDocument: true))
+        assert(xTarget.pending(.body).remoteId == id && xTarget.pending(.body).reason == .foreground)
+        var unboundX = EditorTarget(x)
+        assert(!unboundX.observe(xEdit, sameDocument: true))
+        var switched = EditorTarget(x)
+        assert(switched.startX(at: list, role: "AXLink", label: "Write"))
+        assert(!switched.observe(xEdit, sameDocument: false) && switched.remoteId == nil)
+        var updatingX = EditorTarget(xUpdate)
+        assert(updatingX.observe(xEdit, sameDocument: true) && !updatingX.observe(list, sameDocument: true))
+        assert(x.acceptsFieldPair(titles: ["添加标题"], bodies: [""]))
+        assert(x.acceptsFieldPair(titles: ["Add a title"], bodies: ["Start writing..."]))
+        assert(!x.acceptsFieldPair(titles: ["添加标题"], bodies: ["评论"]))
+        assert(!x.acceptsFieldPair(titles: ["添加标题"], bodies: ["", ""]))
+        assert(x.matchesTitle(role: "AXTextArea", label: "Article Title", value: ""))
+        assert(!x.matchesTitle(role: "AXTextArea", label: "", value: ""))
+        assert(!x.matchesTitle(role: "AXTextField", label: "Search", value: x.title, verifying: true))
+        assert(x.matchesTitle(role: "AXTextArea", label: "", value: x.title, verifying: true))
+        assert(!x.isBlankEditor(title: "", body: "旧稿"))
+        assert(x.matchesPastedText("首发于博客（https://example.org）\n正文 & 尾段"))
+        assert(!x.matchesPastedText("首发于博客\n正文 & 尾段"))
+        assert(!x.matchesSavedBody("正文\n尾段", "正文"))
         assert(weixin.editor.absoluteString == "https://mp.weixin.qq.com/")
         let home = URL(string: "https://mp.weixin.qq.com/cgi-bin/home?t=home/index")!
         let route = "https://mp.weixin.qq.com/cgi-bin/appmsg?t=media/appmsg_edit_v2&action=edit&type=77"
@@ -242,6 +295,6 @@ struct Tests {
         let decoded = try JSONDecoder().decode(Draft.self, from: JSONEncoder().encode(newDraft))
         assert(decoded.taskId == newDraft.taskId)
         assert(receipt.taskId == newDraft.taskId.uuidString.lowercased() && receipt.remoteId == "123")
-        print("PASS: Chrome permission scope, title matching, sign-in redirects, sequential drafts, editor origins, draft IDs, request validation, receipt reasons, document changes, long Markdown, recent Aliyun draft, Weixin routing and draft-only controls")
+        print("PASS: Chrome permission scope, title matching, sign-in redirects, sequential drafts, editor origins, draft IDs, request validation, receipt reasons, document changes, long Markdown, recent Aliyun draft, Weixin routing, X draft creation, update, readback and draft-only controls")
     }
 }

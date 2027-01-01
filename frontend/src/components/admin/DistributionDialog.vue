@@ -11,7 +11,7 @@
         <el-alert v-if="unstarted.length" type="warning" :closable="false" class="mb-3"
           :title="`本机分发暂停，${unstarted.map(platformName).join('、')}尚未开始。请核对下方结果，再继续分发。`" />
         <el-alert v-else-if="localLogin || chrome.state !== 'unsupported'" :type="chrome.state === 'policy' ? 'warning' : 'info'" :closable="false" class="mb-3" :title="chromeHint" />
-        <el-button v-if="localLogin" size="small" class="mb-2" :loading="refreshing" :disabled="submitting" @click="refreshAccounts">刷新连接状态</el-button>
+        <el-button v-if="localLogin || chrome.state !== 'unsupported'" size="small" class="mb-2" :loading="refreshing" :disabled="submitting" @click="refreshAccounts">刷新连接状态</el-button>
         <div v-for="platform in platforms" :key="platform.id" class="flex items-center justify-between gap-3 py-2 border-b border-gray-200 dark:border-gray-700">
           <div class="flex items-center gap-3">
             <el-checkbox v-model="selected[platform.id]" :disabled="submitting || refreshing || !accounts[platform.id]?.connected">
@@ -21,10 +21,14 @@
               {{ accountLabel(platform.id, accounts[platform.id], chrome) }}
             </el-tag>
           </div>
-          <el-button v-if="!localLogin" size="small" @click="openLogin(platform.id)">
+          <el-button v-if="!localLogin && platform.id !== 'x'" size="small" @click="openLogin(platform.id)">
             {{ accounts[platform.id]?.connected ? '重新授权' : '登录' }}
           </el-button>
         </div>
+        <p v-if="accounts.x?.chrome" class="text-xs text-gray-500 dark:text-gray-400 mt-2">
+          X 限制网页自动化，账号可能被停用。仅在勾选后用本机 Chrome 写入长文章草稿，不会公开发布。
+          请确认当前账号有长文章写作权限。正文保留图片位置和可用地址，需在 X 手动补图。
+        </p>
       </section>
 
       <section v-if="!readOnly">
@@ -117,6 +121,7 @@ const platforms = [
   { id: 'juejin', name: '掘金' },
   { id: 'aliyun', name: '阿里云开发者社区' },
   { id: 'weixin', name: '微信公众号' },
+  { id: 'x', name: 'X（长文章）' },
 ]
 const serverAccounts = ref({})
 const chrome = ref({ state: 'offline' })
@@ -209,7 +214,7 @@ function setAccounts(next, status, initial = false) {
   chrome.value = status
   for (const { id } of platforms) {
     if (!accounts.value[id]?.connected) selected[id] = false
-    else if (initial) selected[id] = !records.value.some(row => row.platform === id && saved(row))
+    else if (initial) selected[id] = id !== 'x' && !records.value.some(row => row.platform === id && saved(row))
   }
 }
 
@@ -349,7 +354,7 @@ async function distribute(retryPlatform) {
         await ElMessageBox.confirm(warnings.join(''), '确认同步', { type: 'warning', confirmButtonText: '继续同步', cancelButtonText: '取消' })
       } catch { return }
     }
-    const local = ids.filter(id => accounts.value[id]?.chrome)
+    const local = ids.filter(id => id === 'x' || accounts.value[id]?.chrome)
     if (local.length) {
       const status = await helperStatus()
       if (version !== generation) return
