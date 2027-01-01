@@ -9,6 +9,7 @@ import top.hazenix.entity.Category;
 import top.hazenix.entity.Comments;
 import top.hazenix.vo.CommentNotifyVO;
 import top.hazenix.vo.CommentShortVO;
+import top.hazenix.vo.CommentsVO;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -61,6 +62,8 @@ public interface CommentsMapper {
      * @param comments
      */
     void insert(Comments comments);
+
+    CommentsVO findReplyTarget(@Param("parentId") Long parentId, @Param("articleId") Long articleId);
 
     /**
      * 根据用户id获取评论数量

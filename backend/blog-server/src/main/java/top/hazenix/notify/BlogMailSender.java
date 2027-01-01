@@ -35,7 +35,7 @@ public class BlogMailSender {
             message.addHeader("X-Mailer", "HazeNix-Blog-Notifier/1.0");
             message.addHeader("Precedence", "bulk");
             sender.send(message);
-            log.info("Mail sent to {} subject={}", to, subject);
+            log.info("Mail sent subject={}", subject);
         } catch (Exception e) {
             throw new RuntimeException("Mail send failed: " + e.getMessage(), e);
         }

@@ -3,7 +3,9 @@ package top.hazenix.service.impl;
 import com.github.pagehelper.Page;
 import com.github.pagehelper.PageHelper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import top.hazenix.constant.ErrorCode;
@@ -13,9 +15,11 @@ import top.hazenix.exception.BussinessException;
 import top.hazenix.context.BaseContext;
 import top.hazenix.dto.CommentsDTO;
 import top.hazenix.entity.Comments;
+import top.hazenix.entity.User;
 import top.hazenix.mapper.ArticleMapper;
 import top.hazenix.mapper.CommentsMapper;
 import top.hazenix.mapper.UserMapper;
+import top.hazenix.notify.CommentReplyNotifier;
 import top.hazenix.result.PageResult;
 import top.hazenix.service.CommentsService;
 import top.hazenix.vo.CommentShortVO;
@@ -24,6 +28,7 @@ import top.hazenix.vo.CommentsVO;
 import java.time.LocalDateTime;
 import java.util.*;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class CommentsServiceImpl implements CommentsService {
@@ -35,6 +40,8 @@ public class CommentsServiceImpl implements CommentsService {
     private final ArticleMapper articleMapper;
 
     private final UserMapper userMapper;
+
+    private final CommentReplyNotifier replyNotifier;
 
     /**
      * 获取最新评论列表
@@ -150,9 +157,12 @@ public class CommentsServiceImpl implements CommentsService {
         BeanUtils.copyProperties(commentsDTO,comments);
 
         Long currentUserId = BaseContext.getCurrentId();
+        String senderEmail = commentsDTO.getEmail();
         if (currentUserId != null) {
+            User currentUser = userMapper.getById(currentUserId);
+            senderEmail = currentUser.getEmail();
             comments.setUserId(currentUserId);
-            comments.setUsername(userMapper.getById(currentUserId).getUsername());
+            comments.setUsername(currentUser.getUsername());
             comments.setEmail(null);
         } else {
             if (commentsDTO.getUsername() == null || commentsDTO.getUsername().trim().isEmpty()) {
@@ -173,6 +183,13 @@ public class CommentsServiceImpl implements CommentsService {
         comments.setStatus(CommonStatusConstants.NORMAL);
         comments.setCreateTime(LocalDateTime.now());
         commentsMapper.insert(comments);
+        if (comments.getParentId() != null) {
+            try {
+                replyNotifier.notifyParent(comments, senderEmail);
+            } catch (TaskRejectedException e) {
+                log.warn("Comment reply mail task rejected parentId={}", comments.getParentId());
+            }
+        }
     }
 
 

@@ -45,7 +45,7 @@
           <el-form-item prop="email" style="margin-bottom: 12px">
             <el-input
               v-model="commentForm.email"
-              placeholder="邮箱（选填，不会公开）"
+              placeholder="邮箱（选填，接收回复提醒，不公开）"
               maxlength="100"
               clearable
             />

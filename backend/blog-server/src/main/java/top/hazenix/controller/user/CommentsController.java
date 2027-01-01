@@ -35,7 +35,7 @@ public class CommentsController {
     @GetMapping("/list")
     @Cacheable(cacheNames = "commentsCache", key = "#root.args[0].articleId+ '_' + #root.args[0].status")
     public Result<List<CommentsVO>> getCommentsList(CommentsDTO commentsDTO){
-        log.info("获取评论列表:{}",commentsDTO);
+        log.info("获取评论列表 articleId={}", commentsDTO.getArticleId());
         List<CommentsVO> commentTree = commentsService.getCommentsList(commentsDTO);
         return Result.success(commentTree);
     }
@@ -43,7 +43,7 @@ public class CommentsController {
     @PostMapping
     @CacheEvict(cacheNames = "commentsCache", key = "#root.args[0].articleId+ '_' + #root.args[0].status")
     public Result addComment(@Valid @RequestBody CommentsDTO commentsDTO, HttpServletRequest request){
-        log.info("用户新增评论：{}",commentsDTO);
+        log.info("用户新增评论 articleId={} parentId={}", commentsDTO.getArticleId(), commentsDTO.getParentId());
 
         if (BaseContext.getCurrentId() == null) {
             String ip = getClientIp(request);

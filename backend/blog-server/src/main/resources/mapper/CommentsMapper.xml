@@ -73,6 +73,14 @@
         </where>
         order by create_time desc
     </select>
+    <select id="findReplyTarget" resultType="top.hazenix.vo.CommentsVO">
+        SELECT p.user_id, a.title AS article_title,
+               CASE WHEN p.user_id IS NULL THEN p.email ELSE u.email END AS email
+        FROM comments p
+        JOIN article a ON a.id = p.article_id AND a.status = 0
+        LEFT JOIN "user" u ON u.id = p.user_id AND (u.status IS NULL OR u.status = 0)
+        WHERE p.id = #{parentId} AND p.article_id = #{articleId} AND p.status = 0
+    </select>
     <select id="getCommentCountByUserId" resultType="java.lang.Integer">
         select count(*) from comments where user_id = #{userId} and status = 0
     </select>
