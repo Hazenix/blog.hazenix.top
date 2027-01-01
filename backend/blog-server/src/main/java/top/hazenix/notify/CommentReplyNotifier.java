@@ -6,13 +6,13 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 import org.springframework.util.DigestUtils;
-import org.springframework.web.util.HtmlUtils;
 import top.hazenix.config.CommentRateLimiter;
 import top.hazenix.entity.Comments;
 import top.hazenix.mapper.CommentsMapper;
 import top.hazenix.vo.CommentsVO;
 
 import java.nio.charset.StandardCharsets;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -20,6 +20,7 @@ import java.util.regex.Pattern;
 @Component
 @RequiredArgsConstructor
 public class CommentReplyNotifier {
+    private static final DateTimeFormatter REPLY_TIME = DateTimeFormatter.ofPattern("M 月 d 日 HH:mm");
     private static final Pattern EMAIL = Pattern.compile("[a-zA-Z0-9_%+-]+(?:\\.[a-zA-Z0-9_%+-]+)*@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\\.)+[a-zA-Z]{2,}");
 
     private final CommentsMapper commentsMapper;
@@ -52,10 +53,11 @@ public class CommentReplyNotifier {
             String path = reply.getArticleId() == 1L ? "/messageboard" : "/article/" + reply.getArticleId();
             String url = publicBaseUrl.replaceAll("/+$", "") + path;
             String title = parent.getArticleTitle();
-            String where = title == null || title.isBlank() ? "" : "在《" + HtmlUtils.htmlEscape(title) + "》下";
-            String html = "<p>你" + where + "的评论有了新回复。</p>"
-                    + "<p><a href=\"" + HtmlUtils.htmlEscape(url) + "\">查看回复</a></p>";
-            mailSender.send(to, "【Hazenix Blog】你的评论有新回复", html);
+            String where = title == null || title.isBlank() ? "在博客" : "在《" + title.strip() + "》下";
+            String text = reply.getCreateTime().format(REPLY_TIME) + "，有人回复了你" + where + "的评论。\n\n"
+                    + "你可以打开原页面，在评论区查看这条回复。\n" + url + "\n\n"
+                    + "这是 Hazenix 博客自动发送的提醒，原评论使用了这个邮箱。如果你没有发表过这条评论，请忽略这封邮件。";
+            mailSender.sendCommentReply(to, text);
         } catch (Exception e) {
             log.warn("Comment reply mail failed parentId={} cause={}", reply.getParentId(), e.getClass().getSimpleName());
         }

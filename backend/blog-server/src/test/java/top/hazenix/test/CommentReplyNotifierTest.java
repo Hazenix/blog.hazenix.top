@@ -49,11 +49,11 @@ class CommentReplyNotifierTest {
         var order = inOrder(comments, mail);
         order.verify(comments).insert(argThat(c -> c.getEmail() == null && c.getUserId() == 3L));
         order.verify(comments).findReplyTarget(7L, 42L);
-        var html = ArgumentCaptor.forClass(String.class);
-        order.verify(mail).send(eq("reader@example.org"), eq("【Hazenix Blog】你的评论有新回复"), html.capture());
-        assertTrue(html.getValue().contains("A &amp; &lt;B&gt;"));
-        assertTrue(html.getValue().contains("https://example.org/article/42"));
-        assertFalse(html.getValue().contains(reply.getContent()));
+        var text = ArgumentCaptor.forClass(String.class);
+        order.verify(mail).sendCommentReply(eq("reader@example.org"), text.capture());
+        assertTrue(text.getValue().contains("A & <B>"));
+        assertTrue(text.getValue().contains("https://example.org/article/42"));
+        assertFalse(text.getValue().contains(reply.getContent()));
     }
 
     @Test
@@ -64,7 +64,7 @@ class CommentReplyNotifierTest {
         parent.setUserId(4L);
         when(comments.findReplyTarget(7L, 1L)).thenReturn(parent);
         service.addComments(reply);
-        verify(mail).send(eq("reader@example.org"), anyString(), contains("https://example.org/messageboard"));
+        verify(mail).sendCommentReply(eq("reader@example.org"), contains("https://example.org/messageboard"));
         verifyNoMoreInteractions(mail);
     }
 
@@ -100,7 +100,7 @@ class CommentReplyNotifierTest {
     void rateLimitsRepeatedMailToSameInboxWithoutRejectingReplies() {
         when(comments.findReplyTarget(7L, 42L)).thenReturn(parent);
         for (int n = 0; n < 7; n++) service.addComments(reply);
-        verify(mail, times(6)).send(anyString(), anyString(), anyString());
+        verify(mail, times(6)).sendCommentReply(anyString(), anyString());
         verify(comments, times(7)).insert(any());
     }
 
@@ -110,9 +110,9 @@ class CommentReplyNotifierTest {
         doThrow(new IllegalStateException()).doNothing().when(comments).insert(any());
         assertThrows(IllegalStateException.class, () -> service.addComments(reply));
         verifyNoInteractions(mail);
-        doThrow(new RuntimeException("SMTP unavailable")).when(mail).send(anyString(), anyString(), anyString());
+        doThrow(new RuntimeException("SMTP unavailable")).when(mail).sendCommentReply(anyString(), anyString());
         assertDoesNotThrow(() -> service.addComments(reply));
-        verify(mail).send(anyString(), anyString(), anyString());
+        verify(mail).sendCommentReply(anyString(), anyString());
     }
 
     @Test

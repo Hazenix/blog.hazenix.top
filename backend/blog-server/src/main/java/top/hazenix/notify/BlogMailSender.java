@@ -19,6 +19,14 @@ public class BlogMailSender {
     private final NotifyConfigService notifyConfigService;
 
     public void send(String to, String subject, String htmlBody) {
+        send(to, subject, htmlBody, false);
+    }
+
+    public void sendCommentReply(String to, String text) {
+        send(to, "你在 Hazenix 博客的评论有新回复", text, true);
+    }
+
+    private void send(String to, String subject, String body, boolean commentReply) {
         NotifyConfig config = notifyConfigService.getRawConfig();
         if (config == null) {
             throw new RuntimeException("邮件发送配置未初始化，请先在后台配置 SMTP");
@@ -26,14 +34,20 @@ public class BlogMailSender {
         JavaMailSenderImpl sender = buildSender(config);
         try {
             MimeMessage message = sender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+            MimeMessageHelper helper = new MimeMessageHelper(message, !commentReply, "UTF-8");
             helper.setFrom(config.getSmtpUsername(), "HazeNix Blog");
             helper.setTo(to);
             helper.setSubject(subject);
-            helper.setText(htmlBody, true);
-            message.addHeader("List-Unsubscribe", "<mailto:" + config.getSmtpUsername() + "?subject=unsubscribe>");
-            message.addHeader("X-Mailer", "HazeNix-Blog-Notifier/1.0");
-            message.addHeader("Precedence", "bulk");
+            if (commentReply) {
+                // 回复只通知原评论者，不使用订阅列表的群发和退订标记。
+                helper.setText(body);
+                message.setHeader("Auto-Submitted", "auto-generated");
+            } else {
+                helper.setText(body, true);
+                message.addHeader("List-Unsubscribe", "<mailto:" + config.getSmtpUsername() + "?subject=unsubscribe>");
+                message.addHeader("X-Mailer", "HazeNix-Blog-Notifier/1.0");
+                message.addHeader("Precedence", "bulk");
+            }
             sender.send(message);
             log.info("Mail sent subject={}", subject);
         } catch (Exception e) {
@@ -41,7 +55,7 @@ public class BlogMailSender {
         }
     }
 
-    private JavaMailSenderImpl buildSender(NotifyConfig config) {
+    JavaMailSenderImpl buildSender(NotifyConfig config) {
         JavaMailSenderImpl sender = new JavaMailSenderImpl();
         sender.setHost(config.getSmtpHost());
         sender.setPort(config.getSmtpPort());
